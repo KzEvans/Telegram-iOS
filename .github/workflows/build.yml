@@ -28,6 +28,11 @@ jobs:
           df -h .
           git config submodule.submodules/TgVoipWebrtc/tgcalls.url https://github.com/TelegramMessenger/tgcalls.git
           git submodule update --init --recursive --depth 1 --jobs 4
+          # The bundled fake-codesigning profiles expired on 2026-10-30. The IPA is
+          # re-signed after download, so skip rules_apple's profile expiration check.
+          plisttool=build-system/bazel-rules/rules_apple/tools/plisttool/plisttool.py
+          sed -i '' 's/if expire and expire < datetime.datetime.now():/if False:/' "$plisttool"
+          grep -q 'if False:' "$plisttool"
 
       - name: Build for iPhone
         run: |
