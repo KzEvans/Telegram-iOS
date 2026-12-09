@@ -1671,6 +1671,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     if case .current = i {
                         if c is UndoOverlayController {
                             self.present(c, in: .current)
+                        } else if c is GalleryController, self.isEmbeddedHashtagSearch {
+                            // The search header belongs to the enclosing screen, above the embedded chat.
+                            self.present(c, in: .window(.root), with: a, blockInteraction: true)
                         } else {
                             c.presentationArguments = a
                             c.statusBar.alphaUpdated = { [weak self] transition in
@@ -9787,6 +9790,16 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         })
     }
     
+    private var isEmbeddedHashtagSearch: Bool {
+        if self.parentController is HashtagSearchController {
+            return true
+        }
+        if case let .customChatContents(contents) = self.subject, case .hashTagSearch = contents.kind {
+            return true
+        }
+        return false
+    }
+
     func openHashtag(_ hashtag: String, peerName: String?) {
         let _ = self.presentVoiceMessageDiscardAlert(action: { [weak self] in
             guard let self else {
