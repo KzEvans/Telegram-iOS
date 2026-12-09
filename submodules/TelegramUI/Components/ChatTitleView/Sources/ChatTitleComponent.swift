@@ -673,7 +673,6 @@ public final class ChatTitleComponent: Component {
             let rightTitleIconSpacing: CGFloat = 3.0
             let containerSideInset: CGFloat = 14.0
             
-            let isUpdate = self.component != nil
             self.component = component
             self.state = state
             

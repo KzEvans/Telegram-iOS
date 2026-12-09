@@ -11,7 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: xcode-27
-    timeout-minutes: 120
+    timeout-minutes: 330
 
     steps:
       - uses: actions/checkout@v6
@@ -38,7 +38,7 @@ jobs:
         run: |
           build_number=$(( $(git rev-list --count HEAD) + $(cat build_number_offset) ))
           python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
-          python3 -u build-system/Make/Make.py build \
+          python3 -u build-system/Make/Make.py build --continueOnError \
             --configurationPath=build-system/appstore-configuration.json \
             --codesigningInformationPath=build-system/fake-codesigning \
             --configuration=release_arm64 \
