@@ -34,10 +34,7 @@ public func makeTempContext(
         rootPath: rootPath,
         legacyBasePath: appGroupPath,
         apsNotificationToken: .single(nil),
-        voipNotificationToken: .single(nil),
         firebaseSecretStream: .never(),
-        setNotificationCall: { _ in
-        },
         navigateToChat: { _, _, _, _ in
         }, displayUpgradeProgress: { _ in
         },

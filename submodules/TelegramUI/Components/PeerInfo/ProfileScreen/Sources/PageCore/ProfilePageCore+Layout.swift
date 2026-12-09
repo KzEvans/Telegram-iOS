@@ -105,14 +105,6 @@ extension ProfilePageCore {
             statusBadgeTitle = title
             input.statusBadgeSize = ProfileHeaderPillView.measure(ProfileHeaderView.statusBadgeText(title, color: .white), style: ProfileHeaderPillView.statusBadgeStyle)
         }
-        var balanceAmount: String?
-        let balanceTitle = strings.Wallet_Send_Balance("").string.trimmingCharacters(in: .whitespacesAndNewlines)
-        if profileShowsWalletBalance(balanceNano: snapshot.walletBalanceNano), let balance = snapshot.walletBalanceNano {
-            let amount = formatTonAmountText(balance, dateTimeFormat: dateTimeFormat, maxDecimalPositions: 2)
-            balanceAmount = amount
-            input.balancePillSize = ProfileHeaderPillView.measure(ProfileHeaderView.balanceContent(title: balanceTitle, amount: amount, decimalSeparator: dateTimeFormat.decimalSeparator, color: .white, iconColor: .white), style: ProfileHeaderPillView.balanceStyle)
-        }
-
         // The music island (slice 8b): the profile's track, measured for the header's band. None on a media-only page.
         var musicContent: ProfileMusicIslandView.Content?
         if !snapshot.isMediaOnly, self.controller?.musicHandler?.track != nil, let track = self.controller?.musicHandler?.displayTrack {
@@ -156,11 +148,6 @@ extension ProfilePageCore {
         if let statusBadgeTitle {
             pills.statusBadge = (ProfileHeaderView.statusBadgeText(statusBadgeTitle, color: colors.pillText), statusBadgeTitle)
         }
-        // The balance pill is the page's, in the music island's row (`updateBalancePill`).
-        let balance = balanceAmount.map { amount in
-            (content: ProfileHeaderView.balanceContent(title: balanceTitle, amount: amount, decimalSeparator: dateTimeFormat.decimalSeparator, color: colors.pillText, iconColor: colors.pillIcon), accessibilityLabel: strings.Wallet_Send_Balance(amount).string)
-        }
-
         self.restColors = (colors.name, colors.status, gradient.flatMap { UIColor($0.top, alpha: 0.55) })
         let titleRoomWidth = page.titleRoomInsets.map { max(0.0, bandWidth - $0.left - $0.right) } ?? profileTitleRoomWidth(bandWidth: bandWidth, rowButtonCount: titleRowButtonCount)
         let titleMaxWidth = min(ProfileCollapseMetrics.titleMaxWidthLimit, titleRoomWidth)
@@ -217,7 +204,6 @@ extension ProfilePageCore {
         self.hiddenScroll = hiddenScroll
 
         self.updateMusicIsland(frame: layout.musicIslandFrame, content: musicContent, gradient: gradient, ink: ink, theme: theme, strings: strings, transition: transition)
-        self.updateBalancePill(frame: layout.balancePillFrame, balance: balance, gradient: gradient, isDark: theme.overallDarkAppearance, transition: transition)
         return ProfilePageHeaderResult(layout: layout, colors: colors, ink: ink, restGeometry: restGeometry, collapsedScroll: collapsedScroll, hiddenScroll: hiddenScroll)
     }
 

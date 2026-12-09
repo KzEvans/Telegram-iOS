@@ -1,3 +1,4 @@
+import PasscodeCore
 import Foundation
 import UIKit
 import MessageWidget
@@ -18,11 +19,9 @@ import AppBundle
 import ZipArchive
 import WebKit
 import InAppPurchaseManager
-import TelegramVoip
 import ComponentFlow
 import AlertComponent
 import AlertCheckComponent
-import WalletContext
 import CpuProfiler
 import CrashReporting
 import ContextUI
@@ -83,7 +82,7 @@ private func presentPasscodeMigrationTest(arguments: DebugControllerArguments) {
         })
         |> mapToSignalPromotingError { _ -> Signal<Never, Error> in
             return arguments.sharedContext.accountManager._internalTestPasscodeMigration(challenge, prepare: { commitAndCrash in
-                try _internalResetLocalSecretsForPasscodeMigrationTest(then: commitAndCrash)
+                try PasscodeCredentialStore.shared._internalResetForPasscodeMigrationTest(removingProtectedData: {}, then: commitAndCrash)
             }, crash: {
                 try arguments.sharedContext.appLockContext._internalCrashForPasscodeMigrationTest(isLocked: isLocked)
             })
@@ -746,14 +745,12 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case coreListScrollTrace(Bool)
     case springSendAnimation(Bool)
     case chatCompanion(Bool)
-    case fakeWalletTransfers(Bool)
     case chatMediaEditorLegacy(Bool)
     case insertWidgetConformanceSet
     case insertWidgetGames
     case mediaGridLegacy(Bool)
     case sharedMediaGridLegacy(Bool)
     case runWidgetStressKit(production: Bool)
-    case showWidgetWalletWindow
     case widgetExtensionSelfTest
     case widgetsInExtension(Bool)
     case widgetEngine(Int32)
@@ -829,7 +826,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.experiments.rawValue
         case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallCustomEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .groupCallAv1ScreenSharing, .groupCallDredLoss, .callDred, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .speechModels, .deleteLocalTranscriptions, .recordDictationAudio, .sendDictationAudio, .testPasscodeMigration, .concurrentAudioSession:
             return DebugControllerSection.experiments.rawValue
-        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine, .openWidgetProfilePage, .profileV2, .chatListLegacy, .settingsV2:
+        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .widgetExtensionSelfTest, .widgetsInExtension, .widgetEngine, .openWidgetProfilePage, .profileV2, .chatListLegacy, .settingsV2:
             return DebugControllerSection.experiments.rawValue
         case .logTranslationRecognition, .resetTranslationStates:
             return DebugControllerSection.translation.rawValue
@@ -999,9 +996,6 @@ private enum DebugControllerEntry: ItemListNodeEntry {
         case .springSendAnimation:
             // Appended right after `inputDecTextBackend`; see the ordering note above.
             return 73
-        case .fakeWalletTransfers:
-            // Appended right after `springSendAnimation`; see the ordering note above.
-            return 74
         case .chatMediaEditorLegacy:
             return 75
         case .insertWidgetConformanceSet:
@@ -1023,8 +1017,6 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return 83
         case let .runWidgetStressKit(production):
             return production ? 85 : 84
-        case .showWidgetWalletWindow:
-            return 86
         case .widgetExtensionSelfTest:
             return 87
         case .widgetsInExtension:
@@ -1728,16 +1720,6 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     })
                 }).start()
             })
-        case let .fakeWalletTransfers(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Wallet: fake transfers", value: value, sectionId: self.section, style: .blocks, updated: { value in
-                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
-                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
-                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
-                        settings.fakeWalletTransfers = value
-                        return EnginePreferencesEntry(settings)
-                    })
-                }).start()
-            })
         case .insertWidgetConformanceSet, .insertWidgetGames:
             let title: String
             let posts: () -> [EngineLocalWidgetPost]
@@ -1826,49 +1808,6 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                         present(text)
                     }
                 }
-            })
-        case .showWidgetWalletWindow:
-            // widget-sandbox v0.5.0: the wallet window a message widget opens, with a bot of the account's in its header
-            // and its touch shield (0.8 s, as MessageWidgetWalletWindow's), to look at on a device or the simulator.
-            // Confirm only closes it: nothing is sent.
-            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Show widget wallet window (nothing is sent)", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
-                guard let context = arguments.context, let walletContext = context.walletContext else {
-                    return
-                }
-                let _ = (context.engine.contacts.searchLocalPeers(query: "bot")
-                |> take(1)
-                |> deliverOnMainQueue).start(next: { peers in
-                    let bot = peers.compactMap { $0.peer }.first(where: { peer in
-                        if case let .user(user) = peer {
-                            return user.botInfo != nil
-                        }
-                        return false
-                    })
-                    guard let bot else {
-                        return
-                    }
-                    guard case let .user(user) = bot else {
-                        return
-                    }
-                    let requester = WalletContext.WidgetWalletRequester(botId: user.id.id._internalGetInt64Value(), name: bot.compactDisplayTitle, username: user.addressName)
-                    let request = WalletContext.TonConnectOperationRequest(
-                        id: "debug-widget-wallet",
-                        applicationName: requester.name,
-                        domain: requester.displayDomain,
-                        icon: nil,
-                        method: .sendTransaction,
-                        messages: [WalletContext.TonConnectOperationRequest.Message(id: "debug-widget-wallet:0", destination: "EQCD39VS5jcptHL8vMjEXrzGaRcCVYto7HUn4bpAOg8xqB2N", amountNanograms: "1500000000", payload: .empty, stateInit: nil)],
-                        feeNanograms: "3000000",
-                        validUntil: UInt64(Date().timeIntervalSince1970) + 3600,
-                        relayerWillSubmit: false,
-                        needsWalletStateInit: false,
-                        warnings: [],
-                        actions: []
-                    )
-                    arguments.pushController(context.sharedContext.makeWalletTransferScreen(context: context, walletContext: walletContext, request: request, requester: bot, ignoresTouchesFor: 0.8, cancelled: {}, confirm: { completion in
-                        completion(.success(()))
-                    }))
-                })
             })
         case let .respectSystemMicrophone(value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Recording: respect system microphone", value: value, sectionId: self.section, style: .blocks, updated: { value in
@@ -2638,9 +2577,6 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         }
         #endif
         entries.append(.springSendAnimation(experimentalSettings.springSendAnimation))
-        if let data = context?.currentAppConfiguration.with({ $0 }).data, let isDev = data["dev"] as? Double, isDev == 1.0 {
-            entries.append(.fakeWalletTransfers(experimentalSettings.fakeWalletTransfers))
-        }
         entries.append(.chatMediaEditorLegacy(experimentalSettings.chatMediaEditorLegacy))
         entries.append(.insertWidgetConformanceSet)
         // The chat companion is off for now (`ChatControllerNode.isCompanionAvailable`), so its switch is not offered.
@@ -2653,7 +2589,6 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         entries.append(.runWidgetStressKit(production: false))
         entries.append(.runWidgetStressKit(production: true))
         #if DEBUG
-        entries.append(.showWidgetWalletWindow)
         entries.append(.widgetExtensionSelfTest)
         #endif
         entries.append(.widgetsInExtension(experimentalSettings.widgetsInExtension))

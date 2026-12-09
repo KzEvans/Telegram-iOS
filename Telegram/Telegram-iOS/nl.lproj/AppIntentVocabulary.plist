@@ -14,14 +14,6 @@
 		</dict>
 		<dict>
 			<key>IntentName</key>
-			<string>INStartCallIntent</string>
-			<key>IntentExamples</key>
-			<array>
-				<string>Bel Maartje via Telegram</string>
-			</array>
-		</dict>
-		<dict>
-			<key>IntentName</key>
 			<string>INSearchForMessagesIntent</string>
 			<key>IntentExamples</key>
 			<array>
@@ -34,14 +26,6 @@
 			<key>IntentExamples</key>
 			<array>
 				<string>Markeer mijn berichten in Telegram als gelezen</string>
-			</array>
-		</dict>
-		<dict>
-			<key>IntentName</key>
-			<string>INSearchCallHistoryIntent</string>
-			<key>IntentExamples</key>
-			<array>
-				<string>Toon mijn gemiste oproepen in Telegram</string>
 			</array>
 		</dict>
 	</array>

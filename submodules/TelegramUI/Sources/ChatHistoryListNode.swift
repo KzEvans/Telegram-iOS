@@ -663,6 +663,13 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     private let inlineGroupCallsProcessingManager = ChatMessageThrottledProcessingManager(submitInterval: 1.0)
     
     let prefetchManager: InChatPrefetchManager
+    var prefetchesVisibleSearchVideos = false {
+        didSet {
+            if self.prefetchesVisibleSearchVideos != oldValue {
+                self.updateVisibleSearchVideos()
+            }
+        }
+    }
     private var currentEarlierPrefetchMessages: [(Message, Media)] = []
     private var currentLaterPrefetchMessages: [(Message, Media)] = []
     private var currentPrefetchDirectionIsToLater: Bool = false
@@ -1376,6 +1383,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         self.listView.displayedItemRangeChanged = { [weak self] displayedRange, opaqueTransactionState in
             if let strongSelf = self, let transactionState = opaqueTransactionState as? ChatHistoryTransactionOpaqueState {
                 strongSelf.processDisplayedItemRangeChanged(displayedRange: displayedRange, transactionState: transactionState)
+                if strongSelf.prefetchesVisibleSearchVideos {
+                    strongSelf.updateVisibleSearchVideos()
+                }
                 strongSelf.updateStreamingDraftOnScreen()
             }
         }
@@ -4307,6 +4317,26 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         }
     }
     
+    private func updateVisibleSearchVideos() {
+        var videos: [(Message, TelegramMediaFile)] = []
+        if self.prefetchesVisibleSearchVideos {
+            self.forEachVisibleMessageItemNode { node in
+                guard let item = node.item else {
+                    return
+                }
+                for (message, _) in item.content {
+                    guard message.id.namespace == Namespaces.Message.Cloud, !message.containsSecretMedia, message.adAttribute == nil else {
+                        continue
+                    }
+                    for case let file as TelegramMediaFile in message.media where file.isVideo && !file.isInstantVideo && !file.isAnimated {
+                        videos.append((message, file))
+                    }
+                }
+            }
+        }
+        self.prefetchManager.updateVisibleSearchVideos(videos)
+    }
+
     public func forEachVisibleMessageItemNode(_ f: (ChatMessageItemView) -> Void) {
         self.forEachVisibleItemNode { itemNode in
             if let itemNode = itemNode as? ChatMessageItemView {

@@ -14,14 +14,6 @@
 		</dict>
 		<dict>
 			<key>IntentName</key>
-			<string>INStartCallIntent</string>
-			<key>IntentExamples</key>
-			<array>
-				<string>اتصل بخالد عبر تيليجرام (Telegram)</string>
-			</array>
-		</dict>
-		<dict>
-			<key>IntentName</key>
 			<string>INSearchForMessagesIntent</string>
 			<key>IntentExamples</key>
 			<array>
@@ -34,14 +26,6 @@
 			<key>IntentExamples</key>
 			<array>
 				<string>ضع علامة مقروءة على رسائلي في تيليجرام (Telegram)</string>
-			</array>
-		</dict>
-		<dict>
-			<key>IntentName</key>
-			<string>INSearchCallHistoryIntent</string>
-			<key>IntentExamples</key>
-			<array>
-				<string>أظهر مكالماتي الفائتة في تيليجرام (Telegram)</string>
 			</array>
 		</dict>
 	</array>

@@ -7,7 +7,6 @@ import AccountContext
 import PhoneNumberFormat
 import PeerInfoData
 import TranslateUI
-import WalletContext
 import ProfileModel
 import PeerInfoPaneNode
 
@@ -197,7 +196,7 @@ extension ProfileSnapshot {
                 hasEncryptionKey: data.encryptionKeyFingerprint != nil,
                 sendsPaidMessages: cachedUserData?.sendPaidMessageStars != nil,
                 giftsDisallowed: cachedUserData?.disallowedGifts == TelegramDisallowedGifts.All,
-                walletAvailable: WalletConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isAvailable && context.walletContext != nil,
+                walletAvailable: false,
                 canTranslateChat: canTranslateChats(context: context) && (cachedUserData?.flags.contains(.translationHidden) ?? false),
                 autoDeleteSeconds: autoDeleteSeconds,
                 sharingDisabled: sharingDisabled,
@@ -234,7 +233,7 @@ extension ProfileSnapshot {
         }
         self.hasVerification = cachedUserData?.verification != nil
         self.isHiddenStatus = data.status?.isHiddenStatus ?? false
-        self.walletBalanceNano = cachedUserData?.walletCard?.balance
+        self.walletBalanceNano = nil
         self.isSuspiciousPeer = cachedUserData?.isSuspiciousPeer ?? false
         self.hasHiddenCommunityPrefix = hasHiddenCommunityPrefix
         self.emojiStatusFileId = badges.emojiStatusFileId

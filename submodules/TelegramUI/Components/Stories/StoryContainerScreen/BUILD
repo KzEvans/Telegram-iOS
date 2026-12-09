@@ -106,7 +106,6 @@ swift_library(
         "//submodules/TelegramUI/Components/Chat/ChatMessagePaymentAlertController",
         "//submodules/DirectMediaImageCache",
         "//submodules/PromptUI",
-        "//submodules/TelegramCallsUI",
         "//submodules/TelegramUI/Components/AsyncListComponent",
         "//submodules/Components/MultilineTextWithEntitiesComponent",
         "//submodules/Components/MultilineTextComponent",

@@ -30,6 +30,8 @@ final class InChatPrefetchManager {
     private var directionIsToLater: Bool = true
     
     private var contexts: [MediaId: PrefetchMediaContext] = [:]
+    private var searchVideoIds = Set<MediaId>()
+    private var searchVideoFetches: [MediaId: Disposable] = [:]
     
     init(context: AccountContext) {
         self.context = context
@@ -37,6 +39,9 @@ final class InChatPrefetchManager {
     }
     
     deinit {
+        for fetch in self.searchVideoFetches.values {
+            fetch.dispose()
+        }
         for (_, context) in self.contexts {
             context.fetchDisposable.dispose()
         }
@@ -60,6 +65,53 @@ final class InChatPrefetchManager {
         self.messages = messages
         self.directionIsToLater = directionIsToLater
         self.update()
+    }
+
+    func updateVisibleSearchVideos(_ videos: [(Message, TelegramMediaFile)]) {
+        var visibleIds = Set<MediaId>()
+        var visibleVideos: [(Message, TelegramMediaFile)] = []
+        if self.options?.networkType == .wifi, self.context.sharedContext.currentAutomaticMediaDownloadSettings.wifi.enabled {
+            for (message, file) in videos {
+                guard self.searchVideoIds.contains(file.fileId) || self.searchVideoIds.count < 6 else {
+                    continue
+                }
+                if visibleIds.insert(file.fileId).inserted {
+                    self.searchVideoIds.insert(file.fileId)
+                    visibleVideos.append((message, file))
+                    if visibleVideos.count == 2 {
+                        break
+                    }
+                }
+            }
+        }
+        for id in Set(self.searchVideoFetches.keys).subtracting(visibleIds) {
+            self.searchVideoFetches.removeValue(forKey: id)?.dispose()
+        }
+        for (message, file) in visibleVideos where self.searchVideoFetches[file.fileId] == nil {
+            let postbox = self.context.account.postbox
+            let location: MediaResourceUserLocation = .peer(message.id.peerId)
+            let reference: FileMediaReference = .message(message: MessageReference(message), media: file)
+            let maximumBytes: Int64 = 1024 * 1024
+            let fetch: Signal<Never, NoError>
+            if NativeVideoContent.isHLSVideo(file: file) {
+                fetch = HLSVideoContent.minimizedHLSQualityPreloadData(postbox: postbox, file: reference, userLocation: location, prefixSeconds: 2, autofetchPlaylist: true, codecConfiguration: HLSCodecConfiguration(context: self.context))
+                |> mapToSignal { result -> Signal<Never, NoError> in
+                    guard let (qualityFile, range) = result, range.upperBound - range.lowerBound <= maximumBytes else {
+                        return .complete()
+                    }
+                    return freeMediaFileResourceInteractiveFetched(postbox: postbox, userLocation: location, fileReference: qualityFile, resource: qualityFile.media.resource, range: (range, .default))
+                    |> ignoreValues
+                    |> `catch` { _ in .complete() }
+                }
+            } else if let size = file.size, size > 0 {
+                fetch = freeMediaFileResourceInteractiveFetched(postbox: postbox, userLocation: location, fileReference: reference, resource: file.resource, range: (0 ..< min(size, maximumBytes), .default))
+                |> ignoreValues
+                |> `catch` { _ in .complete() }
+            } else {
+                continue
+            }
+            self.searchVideoFetches[file.fileId] = fetch.startStrict()
+        }
     }
     
     private func update() {

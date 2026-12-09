@@ -157,7 +157,7 @@ class IntentHandler: INExtension {
 }
 
 @objc(IntentHandler)
-class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchForMessagesIntentHandling, INSetMessageAttributeIntentHandling, INStartCallIntentHandling {
+class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchForMessagesIntentHandling, INSetMessageAttributeIntentHandling {
     private let accountPromise = Promise<Account?>()
     private let allAccounts = Promise<[(AccountRecordId, PeerId, Bool)]>()
     
@@ -349,20 +349,6 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
             }
         }
         
-        var contactResolutionResult: INStartCallContactResolutionResult {
-            switch self {
-            case let .success(person):
-                return .success(with: person)
-            case let .disambiguation(persons):
-                return .disambiguation(with: persons)
-            case .needsValue:
-                return .needsValue()
-            case .noResult, .refused, .noAccount:
-                return .unsupported()
-            case .skip:
-                return .notRequired()
-            }
-        }
     }
     
     private func resolve(persons: [INPerson]?, with completion: @escaping ([ResolveResult]) -> Void) {
@@ -847,79 +833,6 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
         }))
     }
     
-    // MARK: - INStartCallIntentHandling
-    public func resolveContacts(for intent: INStartCallIntent, with completion: @escaping ([INStartCallContactResolutionResult]) -> Void) {
-        if let appGroupUrl = self.appGroupUrl {
-            let rootPath = rootPathForBasePath(appGroupUrl.path)
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath))), let state = try? JSONDecoder().decode(LockState.self, from: data), isAppLocked(state: state) {
-                completion([INStartCallContactResolutionResult.notRequired()])
-                return
-            }
-        }
-        
-        guard CNContactStore.authorizationStatus(for: .contacts) == .authorized else {
-            completion([INStartCallContactResolutionResult.notRequired()])
-            return
-        }
-        self.resolve(persons: intent.contacts, with: { result in
-            completion(result.map { $0.contactResolutionResult })
-        })
-    }
-    
-    public func resolveDestinationType(for intent: INStartCallIntent, with completion: @escaping (INCallDestinationTypeResolutionResult) -> Void) {
-        completion(.success(with: .normal))
-    }
-    
-    public func handle(intent: INStartCallIntent, completion: @escaping (INStartCallIntentResponse) -> Void) {
-        if let appGroupUrl = self.appGroupUrl {
-            let rootPath = rootPathForBasePath(appGroupUrl.path)
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath))), let state = try? JSONDecoder().decode(LockState.self, from: data), isAppLocked(state: state) {
-                let userActivity = NSUserActivity(activityType: NSStringFromClass(INStartCallIntent.self))
-                let response = INStartCallIntentResponse(code: .failureRequiringAppLaunch, userActivity: userActivity)
-                completion(response)
-                return
-            }
-        }
-        
-        if let contact = intent.contacts?.first, !(contact.customIdentifier ?? "").hasPrefix("tg") {
-            // resolveContacts didn't match the person (no contacts access): the app matches the
-            // contact identifier or phone number Siri passes against the account's contacts.
-            let userActivity = NSUserActivity(activityType: NSStringFromClass(INStartCallIntent.self))
-            completion(INStartCallIntentResponse(code: .continueInApp, userActivity: userActivity))
-            return
-        }
-        
-        self.actionDisposable.set((self.accountPromise.get()
-        |> castError(IntentHandlingError.self)
-        |> take(1)
-        |> mapToSignal { account -> Signal<PeerId, IntentHandlingError> in
-            guard let contact = intent.contacts?.first, let customIdentifier = contact.customIdentifier, customIdentifier.hasPrefix("tg") else {
-                return .fail(.generic)
-            }
-            
-            guard let peerIdValue = Int64(String(customIdentifier[customIdentifier.index(customIdentifier.startIndex, offsetBy: 2)...])) else {
-                return .fail(.generic)
-            }
-            
-            let peerId = PeerId(peerIdValue)
-            if peerId.namespace != Namespaces.Peer.CloudUser {
-                return .fail(.generic)
-            }
-            
-            return .single(peerId)
-        }
-        |> deliverOnMainQueue).start(next: { peerId in
-            let userActivity = NSUserActivity(activityType: NSStringFromClass(INStartCallIntent.self))
-            userActivity.userInfo = ["handle": "TGCA\(peerId.toInt64())"]
-            let response = INStartCallIntentResponse(code: .continueInApp, userActivity: userActivity)
-            completion(response)
-        }, error: { _ in
-            let userActivity = NSUserActivity(activityType: NSStringFromClass(INStartCallIntent.self))
-            let response = INStartCallIntentResponse(code: .failureRequiringAppLaunch, userActivity: userActivity)
-            completion(response)
-        }))
-    }
-
     @available(iOSApplicationExtension 14.0, iOS 14.0, *)
     func provideFriendsOptionsCollection(for intent: SelectFriendsIntent, searchTerm: String?, with completion: @escaping (INObjectCollection<Friend>?, Error?) -> Void) {
         guard let rootPath = self.rootPath, let _ = self.accountManager, let encryptionParameters = self.encryptionParameters else {
@@ -1523,63 +1436,4 @@ private func mapPeersToFriends(accountId: AccountRecordId, accountPeerId: PeerId
         }
     }
     return items
-}
-
-/// `INSearchCallHistoryIntent` and friends were deprecated in iOS 15 with no replacement, but the
-/// system still dispatches them, so the handler is retained. Keeping the conformance in a deprecated
-/// extension is what lets the deprecated types appear in these signatures without tripping
-/// `-warnings-as-errors`.
-@available(iOS, deprecated: 15.0, message: "INSearchCallHistoryIntent has no replacement; retained while the system still dispatches it.")
-extension DefaultIntentHandler: INSearchCallHistoryIntentHandling {
-    @available(iOSApplicationExtension 11.0, iOS 11.0, *)
-    public func resolveCallTypes(for intent: INSearchCallHistoryIntent, with completion: @escaping (INCallRecordTypeOptionsResolutionResult) -> Void) {
-        completion(.success(with: .missed))
-    }
-    
-    /*public func resolveCallType(for intent: INSearchCallHistoryIntent, with completion: @escaping (INCallRecordTypeResolutionResult) -> Void) {
-        completion(.success(with: .missed))
-    }*/
-    
-    public func handle(intent: INSearchCallHistoryIntent, completion: @escaping (INSearchCallHistoryIntentResponse) -> Void) {
-        if let appGroupUrl = self.appGroupUrl {
-            let rootPath = rootPathForBasePath(appGroupUrl.path)
-            if let data = try? Data(contentsOf: URL(fileURLWithPath: appLockStatePath(rootPath: rootPath))), let state = try? JSONDecoder().decode(LockState.self, from: data), isAppLocked(state: state) {
-                let userActivity = NSUserActivity(activityType: NSStringFromClass(INSearchCallHistoryIntent.self))
-                let response = INSearchCallHistoryIntentResponse(code: .failureRequiringAppLaunch, userActivity: userActivity)
-                completion(response)
-                return
-            }
-        }
-        
-        self.actionDisposable.set((self.accountPromise.get()
-        |> take(1)
-        |> castError(IntentHandlingError.self)
-        |> mapToSignal { account -> Signal<[CallRecord], IntentHandlingError> in
-            guard let account = account else {
-                return .fail(.generic)
-            }
-            
-            account.shouldBeServiceTaskMaster.set(.single(.now))
-            return missedCalls(account: account)
-            |> castError(IntentHandlingError.self)
-            |> afterDisposed {
-                account.shouldBeServiceTaskMaster.set(.single(.never))
-            }
-        }
-        |> deliverOnMainQueue).start(next: { calls in
-            let userActivity = NSUserActivity(activityType: NSStringFromClass(INSearchCallHistoryIntent.self))
-            let response: INSearchCallHistoryIntentResponse
-            if #available(iOSApplicationExtension 11.0, iOS 11.0, *) {
-                response = INSearchCallHistoryIntentResponse(code: .success, userActivity: userActivity)
-                response.callRecords = calls.map { $0.intentCall }
-            } else {
-                response = INSearchCallHistoryIntentResponse(code: .continueInApp, userActivity: userActivity)
-            }
-            completion(response)
-        }, error: { _ in
-            let userActivity = NSUserActivity(activityType: NSStringFromClass(INSearchCallHistoryIntent.self))
-            let response = INSearchCallHistoryIntentResponse(code: .failureRequiringAppLaunch, userActivity: userActivity)
-            completion(response)
-        }))
-    }
 }

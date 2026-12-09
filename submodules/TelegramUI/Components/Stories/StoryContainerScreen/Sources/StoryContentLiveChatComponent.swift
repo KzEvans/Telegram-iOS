@@ -7,7 +7,6 @@ import AccountContext
 import TelegramCore
 import TelegramPresentationData
 import SwiftSignalKit
-import TelegramCallsUI
 import AsyncListComponent
 import AvatarNode
 import MultilineTextWithEntitiesComponent
@@ -307,11 +306,7 @@ final class StoryContentLiveChatComponent: Component {
                 text: "",
                 actions: [
                     .init(title: presentationData.strings.Common_Cancel),
-                    .init(title: presentationData.strings.Common_Delete, type: .defaultDestructive, action: { [weak self] in
-                        guard let self, let component = self.component, let call = component.call as? PresentationGroupCallImpl else {
-                            return
-                        }
-                        call.deleteMessage(id: id, reportSpam: false)
+                    .init(title: presentationData.strings.Common_Delete, type: .defaultDestructive, action: {
                     })
                 ],
                 updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
@@ -368,16 +363,9 @@ final class StoryContentLiveChatComponent: Component {
                         messageCount: 1,
                         deleteAllMessageCount: totalCount,
                         completion: { [weak self] result in
-                            guard let self, let component = self.component, let call = component.call as? PresentationGroupCallImpl else {
+                            guard let self, let component = self.component else {
                                 return
                             }
-                            
-                            if result.deleteAll {
-                                call.deleteAllMessages(authorId: author.id, reportSpam: result.reportSpam)
-                            } else {
-                                call.deleteMessage(id: id, reportSpam: result.reportSpam)
-                            }
-                            
                             if result.ban {
                                 if component.storyPeerId == component.context.account.peerId {
                                     let _ = component.context.engine.privacy.requestUpdatePeerIsBlocked(peerId: author.id, isBlocked: true).startStandalone()
@@ -556,58 +544,6 @@ final class StoryContentLiveChatComponent: Component {
 
             if self.component?.call !== component.call {
                 self.stateDisposable?.dispose()
-                if let call = component.call as? PresentationGroupCallImpl {
-                    self.stateDisposable = (call.messagesState
-                    |> deliverOnMainQueue).startStrict(next: { [weak self] state in
-                        guard let self else {
-                            return
-                        }
-                        var updateTransition: ComponentTransition = .easeInOut(duration: 0.2)
-                        if self.messagesState == nil {
-                            updateTransition = .immediate
-                        }
-                        
-                        if let component = self.component, let previousMessagesState = self.messagesState {
-                            if !self.isChatExpanded {
-                                var hasNewMessages = false
-                                for message in state.messages {
-                                    if message.isIncoming {
-                                        if !previousMessagesState.messages.contains(where: { $0.id == message.id }) {
-                                            hasNewMessages = true
-                                        }
-                                        
-                                        if let paidStars = message.paidStars, let author = message.author {
-                                            self.reactionStreamView?.add(peer: author, count: Int(paidStars))
-                                        }
-                                    }
-                                }
-                                if hasNewMessages {
-                                    component.external.hasUnseenMessages = true
-                                }
-                            }
-                            
-                            for message in state.messages {
-                                if message.isIncoming {
-                                    if !previousMessagesState.messages.contains(where: { $0.id == message.id }) {
-                                        if let paidStars = message.paidStars, let author = message.author {
-                                            self.reactionStreamView?.add(peer: author, count: Int(paidStars))
-                                        }
-                                    }
-                                }
-                            }
-                            
-                            if state.pendingMyStars > previousMessagesState.pendingMyStars, let message = state.messages.first(where: { $0.paidStars != nil && !$0.isIncoming }), let peer = message.author {
-                                self.reactionStreamView?.add(peer: peer, count: Int(state.pendingMyStars - previousMessagesState.pendingMyStars))
-                            }
-                        }
-                        component.external.isEmpty = state.messages.isEmpty
-                        self.messagesState = state
-                        
-                        if !self.isUpdating {
-                            self.state?.updated(transition: updateTransition)
-                        }
-                    })
-                }
             }
             
             self.component = component

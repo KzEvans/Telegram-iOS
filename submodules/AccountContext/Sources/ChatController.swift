@@ -1263,6 +1263,7 @@ public protocol ChatController: ViewController {
     var includeSavedPeersInSearchResults: Bool { get set }
     var showListEmptyResults: Bool { get set }
     func beginMessageSearch(_ query: String)
+    func setHashtagVideoPrefetching(_ active: Bool)
     
     func updatePresentationMode(_ mode: ChatControllerPresentationMode)
     func displayPromoAnnouncement(text: String)

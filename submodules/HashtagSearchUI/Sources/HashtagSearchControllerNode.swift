@@ -56,6 +56,11 @@ final class HashtagSearchControllerNode: ASDisplayNode, ASGestureRecognizerDeleg
     
     private var containerLayout: (ContainerViewLayout, CGFloat)?
     private var hasValidLayout = false
+    var isSearchVisible = false {
+        didSet {
+            self.updateVideoPrefetching()
+        }
+    }
     
     init(context: AccountContext, controller: HashtagSearchController, peer: EnginePeer?, query: String, navigationBar: NavigationBar?, navigationController: NavigationController?) {
         self.context = context
@@ -448,6 +453,13 @@ final class HashtagSearchControllerNode: ASDisplayNode, ASGestureRecognizerDeleg
             self.myController?.scrollToTop?()
         }
     }
+
+    private func updateVideoPrefetching() {
+        let selectedIndex = self.isSearchVisible && !self.isDisplayingStories && !self.query.isEmpty ? self.searchContentNode.selectedIndex : nil
+        self.currentController?.setHashtagVideoPrefetching(selectedIndex == 0)
+        self.myController?.setHashtagVideoPrefetching(selectedIndex == 1)
+        self.globalController?.setHashtagVideoPrefetching(selectedIndex == 2)
+    }
     
     private func animateContentOut() {
         guard let controller = self.currentController else {
@@ -712,6 +724,7 @@ final class HashtagSearchControllerNode: ASDisplayNode, ASGestureRecognizerDeleg
         
         let containerPosition: CGFloat = -layout.size.width * CGFloat(self.searchContentNode.selectedIndex) - self.panTransitionFraction * layout.size.width
         transition.updateFrame(node: self.containerNode, frame: CGRect(origin: CGPoint(x: containerPosition, y: 0.0), size: CGSize(width: layout.size.width * 3.0, height: layout.size.height)))
+        self.updateVideoPrefetching()
         
         let overflowInset: CGFloat = 0.0
         let topInset = navigationBarHeight

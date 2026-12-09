@@ -14,14 +14,6 @@
 		</dict>
 		<dict>
 			<key>IntentName</key>
-			<string>INStartCallIntent</string>
-			<key>IntentExamples</key>
-			<array>
-				<string>از طریق تلگرام (Telegram) به علی زنگ بزن</string>
-			</array>
-		</dict>
-		<dict>
-			<key>IntentName</key>
 			<string>INSearchForMessagesIntent</string>
 			<key>IntentExamples</key>
 			<array>
@@ -34,14 +26,6 @@
 			<key>IntentExamples</key>
 			<array>
 				<string>پیام‌های من در تلگرام (Telegram) را به‌عنوان خوانده‌شده علامت بزن</string>
-			</array>
-		</dict>
-		<dict>
-			<key>IntentName</key>
-			<string>INSearchCallHistoryIntent</string>
-			<key>IntentExamples</key>
-			<array>
-				<string>تماس‌های ازدست‌رفتهٔ من در تلگرام (Telegram) را نشان بده</string>
 			</array>
 		</dict>
 	</array>

@@ -15,7 +15,6 @@ import PhoneNumberFormat
 import TelegramStringFormatting
 import EmojiStatusComponent
 import GlassBackgroundComponent
-import NewsFeedSupport
 
 /// The pill's labels as an expansion borrows them: frames in the content container's coordinates, and the colours they
 /// are drawn in.
@@ -683,7 +682,6 @@ public final class ChatTitleComponent: Component {
             var leadingEmojiStatus: EmojiStatusComponent.Content?
             var leadingAvatar: (peer: EnginePeer, imageOverride: AvatarNodeImageOverride?)?
             var titleRightIcon: TitleIconComponent.Kind?
-            var animatesBadgeWithNewsSpring = false
             var titleCredibilityIcon: ChatTitleCredibilityIcon = .none
             var titleVerifiedIcon: ChatTitleCredibilityIcon = .none
             var titleStatusIcon: ChatTitleCredibilityIcon = .none
@@ -802,31 +800,11 @@ public final class ChatTitleComponent: Component {
                             titleRightIcon = .mute
                         }
                     } else {
-                        if let notificationSettings = peerView.notificationSettings {
-                            var isMutedNow = false
-                            if case let .muted(until) = notificationSettings.muteState, until >= Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970) {
-                                isMutedNow = true
-                            }
-                            var isBroadcast = false
-                            var participation: NewsChannelParticipation = .left
-                            if let channel = peerView.peer as? TelegramChannel {
-                                if case .broadcast = channel.info {
-                                    isBroadcast = true
-                                }
-                                switch channel.participationStatus {
-                                case .member:
-                                    participation = .member
-                                case .left:
-                                    participation = .left
-                                case .kicked:
-                                    participation = .kicked
-                                }
-                            }
-                            let featureEnabled = isNewsFeedEnabled(appConfiguration: component.context.currentAppConfiguration.with { $0 }, isPremium: component.context.isPremium)
-                            if newsChatTitleShowsMuteIcon(isBroadcast: isBroadcast, participation: participation, isMuted: isMutedNow, isVerified: titleCredibilityIcon == .verified, featureEnabled: featureEnabled) {
-                                titleRightIcon = .mute
-                            }
-                            animatesBadgeWithNewsSpring = isBroadcast && featureEnabled
+                        if let notificationSettings = peerView.notificationSettings,
+                           case let .muted(until) = notificationSettings.muteState,
+                           until >= Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970),
+                           titleCredibilityIcon != .verified {
+                            titleRightIcon = .mute
                         }
                     }
                     if peerView.peerId.isVerificationCodes {
@@ -1219,22 +1197,10 @@ public final class ChatTitleComponent: Component {
             } else if let rightIcon = self.rightIcon {
                 self.rightIcon = nil
                 if let rightIconView = rightIcon.view {
-                    if animatesBadgeWithNewsSpring && isUpdate {
-                        // `Motion.content`: the badge shrinks to half and fades.
-                        let spring = NewsSpring.titleBadge
-                        rightIconView.layer.add(spring.makeAnimation(keyPath: "transform.scale", from: 1.0 as NSNumber, to: 0.5 as NSNumber), forKey: "newsBadgeScale")
-                        rightIconView.layer.add(spring.makeAnimation(keyPath: "opacity", from: 1.0 as NSNumber, to: 0.0 as NSNumber), forKey: "newsBadgeOpacity")
-                        rightIconView.layer.transform = CATransform3DMakeScale(0.5, 0.5, 1.0)
-                        rightIconView.alpha = 0.0
-                        DispatchQueue.main.asyncAfter(deadline: .now() + spring.settlingDuration, execute: { [weak rightIconView] in
-                            rightIconView?.removeFromSuperview()
-                        })
-                    } else {
-                        transition.setScale(view: rightIconView, scale: 0.001)
-                        transition.setAlpha(view: rightIconView, alpha: 0.0, completion: { [weak rightIconView] _ in
-                            rightIconView?.removeFromSuperview()
-                        })
-                    }
+                    transition.setScale(view: rightIconView, scale: 0.001)
+                    transition.setAlpha(view: rightIconView, alpha: 0.0, completion: { [weak rightIconView] _ in
+                        rightIconView?.removeFromSuperview()
+                    })
                 }
             }
             
@@ -1591,15 +1557,8 @@ public final class ChatTitleComponent: Component {
                     rightIconView.isUserInteractionEnabled = false
                     self.contentContainer.addSubview(rightIconView)
                     rightIconView.frame = rightIconFrame
-                    if animatesBadgeWithNewsSpring && isUpdate {
-                        // `Motion.content`: the badge grows from half and fades in.
-                        let spring = NewsSpring.titleBadge
-                        rightIconView.layer.add(spring.makeAnimation(keyPath: "transform.scale", from: 0.5 as NSNumber, to: 1.0 as NSNumber), forKey: "newsBadgeScale")
-                        rightIconView.layer.add(spring.makeAnimation(keyPath: "opacity", from: 0.0 as NSNumber, to: 1.0 as NSNumber), forKey: "newsBadgeOpacity")
-                    } else {
-                        ComponentTransition.immediate.setScale(view: rightIconView, scale: 0.001)
-                        rightIconView.alpha = 0.0
-                    }
+                    ComponentTransition.immediate.setScale(view: rightIconView, scale: 0.001)
+                    rightIconView.alpha = 0.0
                 }
                 transition.setPosition(view: rightIconView, position: rightIconFrame.center)
                 transition.setBounds(view: rightIconView, bounds: CGRect(origin: CGPoint(), size: rightIconFrame.size))

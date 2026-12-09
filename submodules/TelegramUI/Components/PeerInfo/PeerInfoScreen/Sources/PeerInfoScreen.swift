@@ -5,10 +5,6 @@ import AsyncDisplayKit
 import TelegramCore
 import SwiftSignalKit
 import AccountContext
-import WalletContext
-import PeerWalletScreen
-import WalletGiftStickerMediaComponent
-import WalletSendScreen
 import TelegramPresentationData
 import TelegramUIPreferences
 import AvatarNode
@@ -40,7 +36,6 @@ import StatisticsUI
 import StickerResources
 import SettingsUI
 import ChatListUI
-import CallListUI
 import AccountUtils
 import PassportUI
 import DeviceAccess
@@ -51,13 +46,11 @@ import PeerInfoUI
 import ListMessageItem
 import GalleryData
 import ChatInterfaceState
-import TelegramVoip
 import InviteLinksUI
 import UndoUI
 import MediaResources
 import HashtagSearchUI
 import ActionSheetPeerItem
-import TelegramCallsUI
 import PeerInfoAvatarListNode
 import PasswordSetupUI
 import CalendarMessageScreen
@@ -112,7 +105,6 @@ import UIKitRuntimeUtils
 import OldChannelsController
 import UrlHandling
 import VerifyAlertController
-import GiftViewScreen
 import PeerMessagesMediaPlaylist
 import EdgeEffect
 import Pasteboard
@@ -170,7 +162,6 @@ enum PeerInfoSettingsSection {
     case proxy
     case stories
     case savedMessages
-    case recentCalls
     case contacts
     case devices
     case chatFolders
@@ -201,7 +192,6 @@ enum PeerInfoSettingsSection {
     case premiumManagement
     case stars
     case ton
-    case wallet
 }
 
 enum PeerInfoReportType {
@@ -423,7 +413,6 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
     
     let cachedFaq = Promise<ResolvedUrl?>(nil)
     var didSetCachedFaq = false
-    var isRefreshingWalletAvailability = false
     
     weak var copyProtectionTooltipController: TooltipController?
     weak var emojiStatusSelectionController: ViewController?
@@ -1596,31 +1585,6 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             self?.displaySavedMusic()
         }
 
-        self.headerNode.openWallet = { [weak self] in
-            guard let self, let controller = self.controller, let peer = self.data?.peer else { return }
-            let screen = PeerWalletScreen(context: self.context, updatedPresentationData: controller.updatedPresentationData, peer: peer, card: (self.data?.cachedData as? CachedUserData)?.walletCard, sourceView: self.headerNode.walletBalance?.view, sendMoney: { [weak self] peerWalletScreen in
-                guard let self, let controller = self.controller else { return }
-                if peer.id == self.context.account.peerId {
-                    guard WalletConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).isAvailable else {
-                        self.openSettings(section: .wallet)
-                        return
-                    }
-                    peerWalletScreen.openScreen(self.context.sharedContext.makeWalletScreen(context: self.context))
-                    return
-                }
-                guard let walletContext = self.context.walletContext else { return }
-                let sendController = WalletSendScreen(context: self.context, updatedPresentationData: controller.updatedPresentationData, useDefaultAccent: false, peer: peer, walletContext: walletContext, allowOpenRecipientChat: false, completed: { [weak self] in
-                    guard let self, let navigationController = self.controller?.navigationController as? NavigationController else { return }
-                    self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: self.context, chatLocation: .peer(peer), keepStack: .default, useExisting: true, completion: { chatController in
-                        chatController.scrollToEndOfHistory()
-                    }))
-                })
-                sendController.navigationPresentation = .modal
-                peerWalletScreen.openScreen(sendController)
-            })
-            controller.push(screen)
-        }
-        
         self.headerNode.cancelUpload = { [weak self] in
             guard let strongSelf = self else {
                 return
@@ -2508,77 +2472,6 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             }
         }
         
-        self.headerNode.openUniqueGift = { [weak self] _, slug in
-            guard let self, let profileGifts = self.data?.profileGiftsContext else {
-                return
-            }
-            var found = false
-            if let state = profileGifts.currentState {
-                for gift in state.gifts {
-                    if case let .unique(uniqueGift) = gift.gift, uniqueGift.slug == slug {
-                        found = true
-                        
-                        let controller = GiftViewScreen(
-                            context: self.context,
-                            subject: .profileGift(self.peerId, gift),
-                            profileGiftsContext: profileGifts,
-                            updateSavedToProfile: { [weak profileGifts] reference, added in
-                                guard let profileGifts else {
-                                    return
-                                }
-                                profileGifts.updateStarGiftAddedToProfile(reference: reference, added: added)
-                            },
-                            convertToStars: { [weak profileGifts] reference in
-                                guard let profileGifts else {
-                                    return
-                                }
-                                profileGifts.convertStarGift(reference: reference)
-                            },
-                            dropOriginalDetails: { [weak profileGifts] reference in
-                                guard let profileGifts else {
-                                    return .complete()
-                                }
-                                return profileGifts.dropOriginalDetails(reference: reference)
-                            },
-                            transferGift: { [weak profileGifts] prepaid, reference, peerId in
-                                guard let profileGifts else {
-                                    return .complete()
-                                }
-                                return profileGifts.transferStarGift(prepaid: prepaid, reference: reference, peerId: peerId)
-                            },
-                            upgradeGift: { [weak profileGifts] formId, reference, keepOriginalInfo in
-                                guard let profileGifts else {
-                                    return .never()
-                                }
-                                return profileGifts.upgradeStarGift(formId: formId, reference: reference, keepOriginalInfo: keepOriginalInfo)
-                            },
-                            buyGift: { [weak profileGifts] slug, peerId, price, hideName, text, entities in
-                                guard let profileGifts else {
-                                    return .never()
-                                }
-                                return profileGifts.buyStarGift(slug: slug, peerId: peerId, price: price, hideName: hideName, text: text, entities: entities)
-                            },
-                            shareStory: { [weak self] uniqueGift in
-                                guard let self, let controller = self.controller else {
-                                    return
-                                }
-                                Queue.mainQueue().after(0.15) {
-                                    let shareController = self.context.sharedContext.makeStorySharingScreen(context: self.context, subject: .gift(uniqueGift), parentController: controller)
-                                    controller.push(shareController)
-                                }
-                            }
-                        )
-                        self.controller?.push(controller)
-                        
-                        break
-                    }
-                }
-            }
-            if !found {
-                self.openUrl(url: "https://t.me/nft/\(slug)", concealed: false, external: false)
-            }
-        }
-        
         self.headerNode.avatarListNode.listContainerNode.currentIndexUpdated = { [weak self] in
             self?.updateNavigation(transition: .immediate, additive: true, animateHeader: true)
         }
@@ -2763,7 +2656,6 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
     
     deinit {
         self.dataDisposable?.dispose()
-        self.walletStickersPreloadDisposable.dispose()
         self.hiddenMediaDisposable?.dispose()
         self.activeActionDisposable.dispose()
         self.logoutConfirmationDisposable.dispose()
@@ -2858,8 +2750,6 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         pendingCompletion?()
     }
     
-    private let walletStickersPreloadDisposable = MetaDisposable()
-    private var preloadedWalletCard: WalletCard?
     private let shareThemePreloadDisposable = MetaDisposable()
     private var didPreloadShareTheme = false
 
@@ -2868,11 +2758,6 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         if !self.didPreloadShareTheme, let peer = data.peer, peer.id != self.context.account.peerId, let addressName = peer.addressName, !addressName.isEmpty {
             self.didPreloadShareTheme = true
             self.shareThemePreloadDisposable.set(QrStudioScreen.preloadTheme(context: self.context, peerId: peer.id))
-        }
-        let walletCard = (data.cachedData as? CachedUserData)?.walletCard
-        if walletCard != self.preloadedWalletCard {
-            self.preloadedWalletCard = walletCard
-            self.walletStickersPreloadDisposable.set(walletCard.map { WalletGiftStickerMedia.preload(context: self.context, card: $0) })
         }
         var previousMemberCount: Int?
         if let data = self.data {

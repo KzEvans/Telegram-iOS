@@ -197,16 +197,13 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         }
         return views
     }
-    /// The decorations an expansion moves with the status: the level badge and rating, the username and the balance.
+    /// The decorations an expansion moves with the status: the level badge and rating, and the username.
     var expansionStatusFollowerViews: [UIView] {
         var views: [UIView] = [self.usernameNodeContainer.view]
         if let view = self.subtitleBadgeView {
             views.append(view)
         }
         if let view = self.subtitleRating?.view {
-            views.append(view)
-        }
-        if let view = self.walletBalance?.view {
             views.append(view)
         }
         return views
@@ -221,8 +218,6 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     
     var musicBackground: UIView?
     var music: ComponentView<Empty>?
-    var walletBalance: ComponentView<Empty>?
-    private var walletBalanceCutoutIcon: (color: UIColor, image: UIImage)?
     var hasBottomStrip: Bool {
         return self.music != nil
     }
@@ -252,7 +247,6 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     var displayEmojiPackTooltip: (() -> Void)?
     
     var displaySavedMusic: (() -> Void)?
-    var openWallet: (() -> Void)?
     
     var displayPremiumIntro: ((UIView, PeerEmojiStatus?, Signal<(TelegramMediaFile, LoadedStickerPack)?, NoError>, Bool) -> Void)?
     var displayStatusPremiumIntro: (() -> Void)?
@@ -692,15 +686,8 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         }
         
         let currentSavedMusic = self.profileMusic(peer: peer, screenData: screenData)
-        let currentWalletBalance: Int64?
-        if !self.isSettings, let balance = (screenData?.cachedData as? CachedUserData)?.walletCard?.balance, balance >= 100_000_000 {
-            currentWalletBalance = balance
-        } else {
-            currentWalletBalance = nil
-        }
         let musicHeight: CGFloat = hasBackground || self.isAvatarExpanded ? 24.0 : 16.0
         let bottomInset: CGFloat = currentSavedMusic != nil ? musicHeight : 0.0
-        let balanceInset: CGFloat = currentWalletBalance != nil ? 32.0 : 0.0
         
         let isLandscape = containerInset > 16.0
         
@@ -824,7 +811,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         
         let headerButtonBackgroundColor: UIColor
         
-        var panelWithAvatarHeight: CGFloat = 35.0 + avatarSize + balanceInset
+        var panelWithAvatarHeight: CGFloat = 35.0 + avatarSize
         if threadData != nil {
             panelWithAvatarHeight += 10.0
         }
@@ -2105,13 +2092,6 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             self.avatarListNode.avatarContainerNode.canAttachVideo = false
         }
         
-        if currentWalletBalance != nil && !self.isAvatarExpanded && !self.isSettings {
-            let balanceBottom = max(subtitleFrame.maxY, usernameFrame.maxY) + 8.0 + 20.0
-            let contentBelowBalance: CGFloat = self.isMyProfile ? 16.0 : 12.0 + 58.0 + 16.0
-            let existingHeaderExtension: CGFloat = self.isMyProfile ? 20.0 : 99.0
-            panelWithAvatarHeight = balanceBottom + contentBelowBalance - navigationHeight - existingHeaderExtension
-        }
-
         let rawHeight: CGFloat
         let height: CGFloat
         let maxY: CGFloat
@@ -2615,105 +2595,6 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             }
         }
         
-        if let currentWalletBalance {
-            let balance = self.walletBalance ?? {
-                let componentView = ComponentView<Empty>()
-                self.walletBalance = componentView
-                return componentView
-            }()
-            let formattedBalance = formatTonAmountText(currentWalletBalance, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: 2)
-            let decimalSeparator = presentationData.dateTimeFormat.decimalSeparator
-            let isOverlay = self.isAvatarExpanded || hasBackground
-            let primaryColor = isOverlay ? UIColor.white : presentationData.theme.list.itemPrimaryTextColor
-            let isColoredBackground = hasBackground && !self.isAvatarExpanded
-            let iconColor: UIColor
-            if isColoredBackground {
-                iconColor = UIColor(white: 1.0, alpha: 0.3)
-            } else if isOverlay {
-                iconColor = navigationContentsSecondaryColor.mixedWith(.white, alpha: 0.45)
-            } else {
-                iconColor = presentationData.theme.list.itemAccentColor
-            }
-            let balanceTitle = presentationData.strings.Wallet_Send_Balance("").string.trimmingCharacters(in: .whitespacesAndNewlines)
-            // Shrink unusually long amounts/localizations to fit the profile band.
-            let maximumBalanceWidth = max(1.0, width - stripLeft - stripRight - 32.0)
-            let titleWidth = (balanceTitle as NSString).size(withAttributes: [.font: Font.regular(12.0)]).width
-            let amountWidth = (formattedBalance as NSString).size(withAttributes: [.font: Font.semibold(12.0)]).width
-            let textScale = min(1.0, max(1.0, maximumBalanceWidth - 52.0) / max(1.0, titleWidth + amountWidth))
-            let amountText = tonAmountAttributedString(formattedBalance, integralFont: Font.semibold(12.0 * textScale), fractionalFont: Font.semibold(9.0 * textScale), color: primaryColor, decimalSeparator: decimalSeparator)
-            let balanceSize = balance.update(
-                transition: .immediate,
-                component: AnyComponent(PlainButtonComponent(
-                    content: AnyComponent(HStack([
-                        AnyComponentWithIdentity(
-                            id: "title",
-                            component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: balanceTitle, font: Font.regular(12.0 * textScale), textColor: primaryColor))))
-                        ),
-                        AnyComponentWithIdentity(
-                            id: self.isAvatarExpanded ? "iconCutout" : "iconWithStar",
-                            component: self.isAvatarExpanded ? AnyComponent(Image(image: self.walletBalanceCutoutIcon(color: iconColor), size: CGSize(width: 14.0, height: 14.0), contentMode: .center)) : AnyComponent(ZStack([
-                                AnyComponentWithIdentity(
-                                    id: "base",
-                                    component: AnyComponent(BundleIconComponent(name: "Wallet/TopGram", tintColor: iconColor, maxSize: CGSize(width: 14.0, height: 14.0)))
-                                ),
-                                AnyComponentWithIdentity(
-                                    id: "star",
-                                    component: AnyComponent(BundleIconComponent(name: "Wallet/TransactionGramHighlight", tintColor: .white, maxSize: CGSize(width: 14.0, height: 14.0)))
-                                )
-                            ]))
-                        ),
-                        AnyComponentWithIdentity(
-                            id: "amount",
-                            component: AnyComponent(MultilineTextComponent(text: .plain(amountText)))
-                        ),
-                        AnyComponentWithIdentity(
-                            id: "arrow",
-                            component: AnyComponent(BundleIconComponent(name: "Item List/InlineTextRightArrow", tintColor: primaryColor))
-                        )
-                    ], spacing: 4.0)),
-                    background: AnyComponent(RoundedRectangle(color: contentButtonBackgroundColor, cornerRadius: 10.0)),
-                    minSize: CGSize(width: 0.0, height: 20.0),
-                    contentInsets: UIEdgeInsets(top: 1.0, left: 8.0, bottom: 1.0, right: 8.0),
-                    action: { [weak self] in
-                        self?.openWallet?()
-                    }
-                )),
-                environment: {},
-                containerSize: CGSize(width: maximumBalanceWidth, height: 20.0)
-            )
-            let balanceFrame: CGRect
-            if self.isAvatarExpanded {
-                let lastRowFrame = usernameFrame.maxY > subtitleFrame.maxY ? usernameFrame : subtitleFrame
-                balanceFrame = CGRect(origin: CGPoint(
-                    x: width - stripRight - 16.0 - balanceSize.width,
-                    y: floor(lastRowFrame.midY + titleOffset - balanceSize.height * 0.5)
-                ), size: balanceSize)
-            } else {
-                balanceFrame = CGRect(origin: CGPoint(
-                    x: stripLeft + floor((width - stripLeft - stripRight - balanceSize.width) * 0.5),
-                    y: max(subtitleFrame.maxY, usernameFrame.maxY) + titleOffset + 8.0
-                ), size: balanceSize)
-            }
-            if let balanceView = balance.view {
-                balanceView.isAccessibilityElement = true
-                balanceView.accessibilityLabel = presentationData.strings.Wallet_Send_Balance(formattedBalance).string
-                balanceView.accessibilityTraits = .button
-                if balanceView.superview == nil {
-                    // Newly loaded balance fades in at its final position.
-                    ContainedViewLayoutTransition.immediate.updateFrame(view: balanceView, frame: balanceFrame)
-                    self.regularContentNode.view.addSubview(balanceView)
-                    if transition.isAnimated {
-                        balanceView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
-                    }
-                } else if additive {
-                    transition.updateFrameAdditiveToCenter(view: balanceView, frame: balanceFrame)
-                } else {
-                    transition.updateFrame(view: balanceView, frame: balanceFrame)
-                }
-                ContainedViewLayoutTransition.animated(duration: 0.2, curve: .easeInOut).updateAlpha(layer: balanceView.layer, alpha: backgroundBannerAlpha * (1.0 - titleCollapseFraction))
-            }
-        }
-
         if currentSavedMusic != nil {
             var musicTransition = transition
             if hasBackground || self.isAvatarExpanded {
@@ -2853,18 +2734,6 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                 }
             }
         }
-        if currentWalletBalance == nil, let balance = self.walletBalance {
-            self.walletBalance = nil
-            balance.view?.isUserInteractionEnabled = false
-            if transition.isAnimated {
-                balance.view?.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { _ in
-                    balance.view?.removeFromSuperview()
-                })
-            } else {
-                balance.view?.removeFromSuperview()
-            }
-        }
-
         if isFirstTime {
             self.updateAvatarMask(transition: .immediate)
         }
@@ -2880,32 +2749,9 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         self.performButtonAction?(buttonNode.key, nil, gesture)
     }
     
-    private func walletBalanceCutoutIcon(color: UIColor) -> UIImage? {
-        if let current = self.walletBalanceCutoutIcon, current.color == color {
-            return current.image
-        }
-        guard let base = UIImage(bundleImageName: "Wallet/TopGram"), let highlight = UIImage(bundleImageName: "Wallet/TransactionGramHighlight") else {
-            return nil
-        }
-        let maxSize = CGSize(width: 14.0, height: 14.0)
-        let size = base.size.aspectFitted(maxSize)
-        let highlightSize = highlight.size.aspectFitted(maxSize)
-        guard let image = generateImage(size, rotatedContext: { size, context in
-            context.clear(CGRect(origin: .zero, size: size))
-            UIGraphicsPushContext(context)
-            generateTintedImage(image: base, color: color)?.draw(in: CGRect(origin: .zero, size: size))
-            highlight.draw(in: CGRect(origin: CGPoint(x: (size.width - highlightSize.width) * 0.5, y: (size.height - highlightSize.height) * 0.5), size: highlightSize), blendMode: .destinationOut, alpha: 1.0)
-            UIGraphicsPopContext()
-        }) else {
-            return nil
-        }
-        self.walletBalanceCutoutIcon = (color, image)
-        return image
-    }
-
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         var result = super.point(inside: point, with: event)
-        for stripView in [self.music?.view, self.walletBalance?.view].compactMap({ $0 }) {
+        if let stripView = self.music?.view {
             if stripView.alpha > 0.0, stripView.bounds.contains(self.view.convert(point, to: stripView)) {
                 result = true
             }
@@ -2992,10 +2838,6 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             return giftsCoverView
         }
         
-        if let balanceView = self.walletBalance?.view, let result = balanceView.hitTest(self.view.convert(point, to: balanceView), with: event) {
-            return result
-        }
-
         if let musicView = self.music?.view, let result = musicView.hitTest(self.view.convert(point, to: musicView), with: event) {
             return result
         }

@@ -22,8 +22,6 @@ import Markdown
 import PeerInfoPaneNode
 import GiftItemComponent
 import PlainButtonComponent
-import GiftViewScreen
-import GiftUnpinScreen
 import ButtonComponent
 import UndoUI
 import CheckComponent
@@ -385,46 +383,6 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
     }
     
     private func displayUnpinScreen(gift: ProfileGiftsContext.State.StarGift, completion: (() -> Void)? = nil) {
-        guard let pinnedGifts = self.profileGifts.currentState?.gifts.filter({ $0.pinnedToTop }), let presentationData = self.currentParams?.presentationData else {
-            return
-        }
-        let controller = GiftUnpinScreen(
-            context: self.context,
-            gift: gift,
-            pinnedGifts: pinnedGifts,
-            completion: { [weak self] unpinnedReference in
-                guard let self else {
-                    return
-                }
-                completion?()
-                
-                var replacingTitle = ""
-                for gift in pinnedGifts {
-                    if gift.reference == unpinnedReference, case let .unique(uniqueGift) = gift.gift {
-                        replacingTitle = "\(uniqueGift.title) #\(formatCollectibleNumber(uniqueGift.number, dateTimeFormat: presentationData.dateTimeFormat))"
-                    }
-                }
-                
-                var updatedPinnedGifts = self.giftsListView.pinnedReferences
-                if let index = updatedPinnedGifts.firstIndex(of: unpinnedReference), let reference = gift.reference {
-                    updatedPinnedGifts[index] = reference
-                }
-                self.profileGifts.updatePinnedToTopStarGifts(references: updatedPinnedGifts)
-                
-                var title = ""
-                if case let .unique(uniqueGift) = gift.gift {
-                    title = "\(uniqueGift.title) #\(formatCollectibleNumber(uniqueGift.number, dateTimeFormat: presentationData.dateTimeFormat))"
-                }
-                                                       
-                let _ = self.scrollToTop()
-                Queue.mainQueue().after(0.35) {
-                    let toastTitle = presentationData.strings.PeerInfo_Gifts_ToastPinned_TitleNew(title).string
-                    let toastText = presentationData.strings.PeerInfo_Gifts_ToastPinned_ReplacingText(replacingTitle).string
-                    self.parentController?.present(UndoOverlayController(presentationData: presentationData, content: .universal(animation: "anim_toastpin", scale: 0.06, colors: [:], title: toastTitle, text: toastText, customUndoText: nil, timeout: 5), elevatedLayout: true, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
-                }
-            }
-        )
-        self.parentController?.push(controller)
     }
     
     func setCurrentCollection(collection: GiftCollection) {

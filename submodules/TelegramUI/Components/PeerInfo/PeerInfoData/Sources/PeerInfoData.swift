@@ -15,7 +15,6 @@ import PeerInfoVisualMediaPaneNode
 import PhotoResources
 import PeerInfoPaneNode
 import WebUI
-import WalletContext
 
 public enum PeerInfoUpdatingAvatar {
     case none
@@ -966,20 +965,8 @@ public func peerInfoScreenSettingsData(context: AccountContext, peerId: EnginePe
         tonState = .single(nil)
     }
 
-    let walletBalance: Signal<Int64?, NoError>
-    if let walletContext = context.walletContext {
-        walletBalance = walletContext.state
-        |> map { state -> Int64? in
-            guard case .wallet = state.phase else {
-                return nil
-            }
-            return state.balance.currentValue
-        }
-        |> distinctUntilChanged
-    } else {
-        walletBalance = .single(nil)
-    }
-    
+    let walletBalance: Signal<Int64?, NoError> = .single(nil)
+
     let profileGiftsContext = ProfileGiftsContext(account: context.account, peerId: peerId)
     
     let businessConnectedBot = context.engine.data.subscribe(
@@ -1578,20 +1565,7 @@ public func peerInfoScreenData(
                 sharedMediaPeer = .single(nil)
             }
             
-            let walletBalance: Signal<Int64?, NoError>
-            if isMyProfile, peerId == context.account.peerId, let walletContext = context.walletContext {
-                walletBalance = walletContext.state
-                |> map { state -> Int64? in
-                    guard case .wallet = state.phase,
-                          WalletConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isAvailable else {
-                        return nil
-                    }
-                    return state.balance.currentValue
-                }
-                |> distinctUntilChanged
-            } else {
-                walletBalance = .single(nil)
-            }
+            let walletBalance: Signal<Int64?, NoError> = .single(nil)
 
             let forcedLinkedCommunityId = Atomic<EnginePeer.Id?>(value: nil)
             

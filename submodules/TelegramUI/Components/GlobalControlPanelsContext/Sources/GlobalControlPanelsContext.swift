@@ -5,7 +5,6 @@ import TelegramCore
 import TelegramStringFormatting
 import AccountContext
 import TelegramUIPreferences
-import TelegramCallsUI
 import Display
 import UndoUI
 
@@ -484,112 +483,6 @@ public final class GlobalControlPanelsContext {
                     }
                     if self.chatListNotice != chatListNotice {
                         self.chatListNotice = chatListNotice
-                        self.notifyStateUpdated()
-                    }
-                })
-            }
-            
-            if let callManager = context.sharedContext.callManager, let peerId = groupCalls {
-                let currentGroupCall: Signal<PresentationGroupCall?, NoError> = callManager.currentGroupCallSignal
-                |> distinctUntilChanged(isEqual: { lhs, rhs in
-                    return lhs == rhs
-                })
-                |> map { call -> PresentationGroupCall? in
-                    guard case let .group(call) = call else {
-                        return nil
-                    }
-                    guard call.peerId == peerId && call.account.peerId == context.account.peerId else {
-                        return nil
-                    }
-                    return call
-                }
-                
-                let availableGroupCall: Signal<AccountGroupCallContextImpl.GroupCallPanelData?, NoError>
-                if let peerId = groupCalls {
-                    availableGroupCall = context.account.viewTracker.peerView(peerId)
-                    |> map { peerView -> (CachedChannelData.ActiveCall?, EnginePeer?) in
-                        let peer = peerView.peers[peerId].flatMap(EnginePeer.init)
-                        if let cachedData = peerView.cachedData as? CachedChannelData {
-                            return (cachedData.activeCall, peer)
-                        } else if let cachedData = peerView.cachedData as? CachedGroupData {
-                            return (cachedData.activeCall, peer)
-                        } else {
-                            return (nil, peer)
-                        }
-                    }
-                    |> distinctUntilChanged(isEqual: { lhs, rhs in
-                        return lhs.0 == rhs.0
-                    })
-                    |> mapToSignal { [context] activeCall, peer -> Signal<AccountGroupCallContextImpl.GroupCallPanelData?, NoError> in
-                        guard let activeCall = activeCall else {
-                            return .single(nil)
-                        }
-
-                        var isChannel = false
-                        if let peer = peer, case let .channel(channel) = peer, case .broadcast = channel.info {
-                            isChannel = true
-                        }
-                        
-                        return Signal { [weak context] subscriber in
-                            guard let context = context, let callContextCache = context.cachedGroupCallContexts as? AccountGroupCallContextCacheImpl else {
-                                return EmptyDisposable
-                            }
-                            
-                            let disposable = MetaDisposable()
-                            
-                            callContextCache.impl.syncWith { impl in
-                                let callContext = impl.get(account: context.account, engine: context.engine, peerId: peerId, isChannel: isChannel, call: EngineGroupCallDescription(activeCall))
-                                disposable.set((callContext.context.panelData
-                                |> deliverOnMainQueue).start(next: { panelData in
-                                    callContext.keep()
-                                    var updatedPanelData = panelData
-                                    if let panelData {
-                                        var updatedInfo = panelData.info
-                                        updatedInfo.subscribedToScheduled = activeCall.subscribedToScheduled
-                                        updatedPanelData = panelData.withInfo(updatedInfo)
-                                    }
-                                    subscriber.putNext(updatedPanelData)
-                                }))
-                            }
-                            
-                            return ActionDisposable {
-                                disposable.dispose()
-                            }
-                        }
-                        |> runOn(.mainQueue())
-                    }
-                } else {
-                    availableGroupCall = .single(nil)
-                }
-                
-                let previousCurrentGroupCall = Atomic<PresentationGroupCall?>(value: nil)
-                self.currentGroupCallDisposable = combineLatest(queue: .mainQueue(), availableGroupCall, currentGroupCall).start(next: { [weak self] availableState, currentGroupCall in
-                    guard let self else {
-                        return
-                    }
-                    
-                    let previousCurrentGroupCall = previousCurrentGroupCall.swap(currentGroupCall)
-                    
-                    let panelData: AccountGroupCallContextImpl.GroupCallPanelData?
-                    if previousCurrentGroupCall != nil && currentGroupCall == nil && availableState?.participantCount == 1 {
-                        panelData = nil
-                    } else {
-                        panelData = currentGroupCall != nil || (availableState?.participantCount == 0 && availableState?.info.scheduleTimestamp == nil && availableState?.info.isStream == false) ? nil : availableState
-                    }
-                    
-                    let groupCall = panelData.flatMap { panelData in
-                        return GroupCall(
-                            peerId: panelData.peerId,
-                            isChannel: panelData.isChannel,
-                            info: panelData.info,
-                            topParticipants: panelData.topParticipants,
-                            participantCount: panelData.participantCount,
-                            activeSpeakers: panelData.activeSpeakers,
-                            groupCall: panelData.groupCall
-                        )
-                    }
-                    if self.groupCall != groupCall {
-                        self.groupCall = groupCall
                         self.notifyStateUpdated()
                     }
                 })

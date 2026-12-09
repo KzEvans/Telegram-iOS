@@ -13,7 +13,6 @@ import HierarchyTrackingLayer
 import ButtonComponent
 import MultilineTextComponent
 import TelegramPresentationData
-import TelegramCallsUI
 
 final class StoryItemContentComponent: Component {
     typealias EnvironmentType = StoryContentItem.Environment
@@ -171,7 +170,7 @@ final class StoryItemContentComponent: Component {
         private let imageView: StoryItemImageView
         private let overlaysView: StoryItemOverlaysView
         private var videoNode: UniversalVideoNode?
-        private(set) var mediaStreamCall: PresentationGroupCallImpl?
+        private(set) var mediaStreamCall: PresentationGroupCall?
         private var mediaStreamCallState: MediaStreamCallState?
         private var mediaStreamCallVideoState: MediaStreamCallVideoState?
         private var liveCallStateDisposable: Disposable?
@@ -435,58 +434,6 @@ final class StoryItemContentComponent: Component {
                 }
             }
             
-            if case let .liveStream(liveStream) = currentMessageMedia {
-                let mediaStreamCall: PresentationGroupCallImpl
-                if let current = self.mediaStreamCall {
-                    mediaStreamCall = current
-                } else {
-                    let initialCall = EngineGroupCallDescription(
-                        id: liveStream.call.id,
-                        accessHash: liveStream.call.accessHash,
-                        title: nil,
-                        scheduleTimestamp: nil,
-                        subscribedToScheduled: false,
-                        isStream: true
-                    )
-                    let presentationData = component.context.sharedContext.currentPresentationData.with({ $0 })
-                    mediaStreamCall = PresentationGroupCallImpl(
-                        accountContext: component.context,
-                        audioSession: component.context.sharedContext.mediaManager.audioSession,
-                        callKitIntegration: nil,
-                        getDeviceAccessData: {
-                            (
-                                presentationData: presentationData,
-                                present: { c, a in
-                                    
-                                },
-                                openSettings: {
-                                    
-                                }
-                            )
-                        },
-                        initialCall: (initialCall, .id(id: liveStream.call.id, accessHash: liveStream.call.accessHash)),
-                        internalId: CallSessionInternalId(),
-                        peerId: nil,
-                        isChannel: false,
-                        invite: nil,
-                        joinAsPeerId: nil,
-                        isStream: !(component.isEmbeddedInCamera && liveStream.kind == .rtc),
-                        streamPeerId: component.peer.id,
-                        keyPair: nil,
-                        conferenceSourceId: nil,
-                        isConference: false,
-                        beginWithVideo: false,
-                        sharedAudioContext: nil,
-                        unmuteByDefault: false,
-                        isRtmpStream: liveStream.kind == .rtmp
-                    )
-                    self.mediaStreamCall = mediaStreamCall
-                    
-                    if update && !self.isUpdating {
-                        self.state?.updated(transition: .immediate, isLocal: true)
-                    }
-                }
-            }
         }
         
         override func setProgressMode(mode: StoryContentItem.ProgressMode, isCentral: Bool) {
@@ -984,17 +931,8 @@ final class StoryItemContentComponent: Component {
                 }
             }
             
-            if case let .liveStream(liveStream) = messageMedia, let mediaStreamCall = self.mediaStreamCall {
-                var mediaStreamTransition = transition
-                let mediaStream: ComponentView<Empty>
-                if let current = self.mediaStream {
-                    mediaStream = current
-                } else {
-                    mediaStreamTransition = mediaStreamTransition.withAnimation(.none)
-                    mediaStream = ComponentView()
-                    self.mediaStream = mediaStream
-                }
-                
+            if case .liveStream = messageMedia, let mediaStreamCall = self.mediaStreamCall {
+                let mediaStreamTransition = transition
                 let liveChat: ComponentView<Empty>
                 if let current = self.liveChat {
                     liveChat = current
@@ -1040,87 +978,6 @@ final class StoryItemContentComponent: Component {
                     }
                     mediaStreamTransition.setFrame(view: liveChatView, frame: liveChatFrame)
                     mediaStreamTransition.setAlpha(view: liveChatView, alpha: component.isUIHidden ? 0.0 : 1.0)
-                }
-                
-                if case .rtc = liveStream.kind, component.isEmbeddedInCamera {
-                } else if let mediaStreamCallState = self.mediaStreamCallState {
-                    var videoEndpointId: String?
-                    if mediaStreamCallState.isUnifiedStream {
-                        videoEndpointId = "unified"
-                    } else if let mediaStreamCallVideoState = self.mediaStreamCallVideoState {
-                        videoEndpointId = mediaStreamCallVideoState.videoEndpointId
-                    }
-                    
-                    if let videoEndpointId {
-                        let _ = mediaStream.update(
-                            transition: mediaStreamTransition,
-                            component: AnyComponent(MediaStreamVideoComponent(
-                                call: mediaStreamCall,
-                                videoEndpointId: videoEndpointId,
-                                isVisible: true,
-                                isAdmin: false,
-                                peerTitle: "",
-                                addInset: false,
-                                isFullscreen: false,
-                                videoLoading: false,
-                                callPeer: nil,
-                                enablePictureInPicture: true,
-                                activatePictureInPicture: self.activatePictureInPictureAction,
-                                deactivatePictureInPicture: self.deactivatePictureInPictureAction,
-                                bringBackControllerForPictureInPictureDeactivation: { [weak self] f in
-                                    guard let self else {
-                                        return
-                                    }
-                                    self.dismissWhileInPictureInPicture = nil
-                                    if let restorePictureInPicture = self.restorePictureInPicture {
-                                        self.restorePictureInPicture = nil
-                                        restorePictureInPicture(f)
-                                    } else {
-                                        f()
-                                    }
-                                },
-                                pictureInPictureClosed: { [weak self] in
-                                    guard let self else {
-                                        return
-                                    }
-                                    self.restorePictureInPicture = nil
-                                    if let dismissWhileInPictureInPicture = self.dismissWhileInPictureInPicture {
-                                        self.dismissWhileInPictureInPicture = nil
-                                        dismissWhileInPictureInPicture()
-                                    }
-                                },
-                                onVideoSizeRetrieved: { _ in
-                                },
-                                onVideoPlaybackLiveChange: { [weak self] isLive in
-                                    guard let self else {
-                                        return
-                                    }
-                                    self.videoPlaybackStatus = MediaPlayerStatus(
-                                        generationTimestamp: CACurrentMediaTime(),
-                                        duration: .infinity,
-                                        dimensions: CGSize(),
-                                        timestamp: 0.0,
-                                        baseRate: 1.0,
-                                        seekId: 0,
-                                        status: isLive ? .playing : .buffering(initial: false, whilePlaying: true, progress: 0.0, display: true),
-                                        soundEnabled: true
-                                    )
-                                    if !self.isSeeking {
-                                        self.updateVideoPlaybackProgress()
-                                    }
-                                }
-                            )),
-                            environment: {},
-                            containerSize: availableSize
-                        )
-                        let mediaStreamFrame = CGRect(origin: CGPoint(), size: availableSize)
-                        if let mediaStreamView = mediaStream.view {
-                            if mediaStreamView.superview == nil {
-                                self.insertSubview(mediaStreamView, aboveSubview: self.imageView)
-                            }
-                            mediaStreamTransition.setFrame(view: mediaStreamView, frame: mediaStreamFrame)
-                        }
-                    }
                 }
             } else {
                 if let mediaStream = self.mediaStream {

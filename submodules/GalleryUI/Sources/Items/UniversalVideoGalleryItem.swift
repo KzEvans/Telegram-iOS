@@ -24,9 +24,6 @@ import AVKit
 import TextFormat
 import SliderContextItem
 import Pasteboard
-import AdUI
-import AdsInfoScreen
-import AdsReportScreen
 import SaveProgressScreen
 import SectionTitleContextItem
 import RasterizedCompositionComponent
@@ -219,75 +216,10 @@ private final class UniversalVideoGalleryItemPictureInPictureNode: ASDisplayNode
 }
 
 private final class UniversalVideoGalleryItemOverlayNode: GalleryOverlayContentNode {
-    private var context: AccountContext?
-        
-    private var adView = ComponentView<Empty>()
     private var livePhotoButton: LivePhotoButton?
     private var livePhotoButtonIsPlaying = false
-    
-    private var message: Message?
-    private var adContext: AdMessagesHistoryContext?
-    private var adState: (startDelay: Int32?, betweenDelay: Int32?, messages: [Message])?
-    private let adDisposable = MetaDisposable()
-    
-    private var adSchedule: [(Int32, Message?)] = []
-
-    var performAction: ((GalleryControllerInteractionTapAction) -> Void)?
-    var presentPremiumDemo: (() -> Void)?
-    var openMoreMenu: ((UIView, Message) -> Void)?
-    
     private var validLayout: (size: CGSize, metrics: LayoutMetrics, insets: UIEdgeInsets, isHidden: Bool)?
-        
-    deinit {
-        self.adDisposable.dispose()
-    }
-    
-    func setMessage(context: AccountContext, message: Message) {
-        self.context = context
-        guard self.message?.id != message.id else {
-            return
-        }
-        self.message = message
-        
-        let adContext = context.engine.messages.adMessages(peerId: message.id.peerId, messageId: message.id)
-        self.adContext = adContext
-        self.adDisposable.set((adContext.state
-        |> deliverOnMainQueue).start(next: { [weak self] state in
-            guard let self else {
-                return
-            }
-            if !state.messages.isEmpty {
-                self.adState = (state.startDelay, state.betweenDelay, state.messages)
-                
-                var startTime = Int32(CFAbsoluteTimeGetCurrent()) + (state.startDelay ?? 0)
-                var schedule: [(Int32, Message?)] = []
-                var maxDisplayDuration: Int32 = 30
-                for message in state.messages {
-                    if !schedule.isEmpty {
-                        schedule.append((startTime, nil))
-                        startTime += (state.betweenDelay ?? 0)
-                    }
-                    schedule.append((startTime, message))
-                    
-                    if let adAttribute = message.adAttribute {
-                        maxDisplayDuration = adAttribute.maxDisplayDuration ?? 30
-                        startTime += maxDisplayDuration
-                    }
-                }
-                schedule.append((startTime + maxDisplayDuration, nil))
-                self.adSchedule = schedule
-            } else {
-                self.adState = nil
-                
-                self.adSchedule = []
-            }
-            
-            if let validLayout = self.validLayout {
-                self.updateLayout(size: validLayout.size, metrics: validLayout.metrics, insets: validLayout.insets, isHidden: validLayout.isHidden, transition: .immediate)
-            }
-        }))
-    }
-    
+
     func setLivePhotoButton(context: AccountContext, isVisible: Bool, isPlaying: Bool, pressed: @escaping () -> Void) {
         self.livePhotoButtonIsPlaying = isPlaying
 
@@ -310,25 +242,8 @@ private final class UniversalVideoGalleryItemOverlayNode: GalleryOverlayContentN
         }
     }
 
-    var timer: SwiftSignalKit.Timer?
-    var hiddenMessages = Set<MessageId>()
-    var isAnimatingOut = false
-    var reportedMessages = Set<Data>()
-    
     override func updateLayout(size: CGSize, metrics: LayoutMetrics, insets: UIEdgeInsets, isHidden: Bool, transition: ContainedViewLayoutTransition) {
         self.validLayout = (size, metrics, insets, isHidden)
-        
-        if self.timer == nil && self.adState != nil {
-            self.timer = SwiftSignalKit.Timer(timeout: 0.5, repeat: true, completion: { [weak self] progress in
-                guard let self else {
-                    return
-                }
-                if let validLayout = self.validLayout {
-                    self.updateLayout(size: validLayout.size, metrics: validLayout.metrics, insets: validLayout.insets, isHidden: validLayout.isHidden, transition: .immediate)
-                }
-            }, queue: Queue.mainQueue())
-            self.timer?.start()
-        }
         
         if let livePhotoButton = self.livePhotoButton {
             let livePhotoButtonSize = livePhotoButton.update(isPlaying: self.livePhotoButtonIsPlaying)
@@ -337,99 +252,6 @@ private final class UniversalVideoGalleryItemOverlayNode: GalleryOverlayContentN
             }
             // Clear of a side strip on the left (iPhone Duo, folded landscape-right) and the back button in it.
             transition.updateFrame(view: livePhotoButton, frame: CGRect(origin: CGPoint(x: (insets.left != insets.right ? insets.left : 0.0) + 16.0, y: insets.top + 10.0), size: livePhotoButtonSize))
-        }
-
-        let currentTime = Int32(CFAbsoluteTimeGetCurrent())
-        var currentAd: (Int32, Message?)?
-        
-        for (time, maybeMessage) in self.adSchedule {
-            if currentTime > time {
-                currentAd = (time, maybeMessage)
-            }
-        }
-        
-        if let context = self.context, let (initialTimestamp, maybeMessage) = currentAd, let adMessage = maybeMessage, !self.hiddenMessages.contains(adMessage.id) {
-            if let adAttribute = adMessage.adAttribute {
-                if !self.reportedMessages.contains(adAttribute.opaqueId) {
-                    self.reportedMessages.insert(adAttribute.opaqueId)
-                    context.engine.messages.markAdAsSeen(opaqueId: adAttribute.opaqueId)
-                }
-            }
-                        
-            let sideInset: CGFloat = 16.0
-                                    
-            var maxWidth = min(size.width, size.height) - sideInset * 2.0
-            if case .regular = metrics.widthClass {
-                maxWidth = 414.0
-            }
-            // In the band beside a side strip (iPhone Duo), like the footer below it.
-            maxWidth = min(maxWidth, size.width - insets.left - insets.right - sideInset * 2.0)
-            
-            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-            let adSize = self.adView.update(
-                transition: .immediate,
-                component: AnyComponent(
-                    VideoAdComponent(
-                        context: context,
-                        theme: presentationData.theme,
-                        strings: presentationData.strings,
-                        message: EngineMessage(adMessage),
-                        initialTimestamp: initialTimestamp,
-                        action: { [weak self] available in
-                            guard let self else {
-                                return
-                            }
-                            if available {
-                                self.hiddenMessages.insert(adMessage.id)
-                                if let validLayout = self.validLayout {
-                                    self.updateLayout(size: validLayout.size, metrics: validLayout.metrics, insets: validLayout.insets, isHidden: validLayout.isHidden, transition: .immediate)
-                                }
-                            } else {
-                                self.presentPremiumDemo?()
-                            }
-                        },
-                        adAction: { [weak self] in
-                            if let self, let ad = adMessage.adAttribute {
-                                self.hiddenMessages.insert(adMessage.id)
-                                if let validLayout = self.validLayout {
-                                    self.updateLayout(size: validLayout.size, metrics: validLayout.metrics, insets: validLayout.insets, isHidden: validLayout.isHidden, transition: .immediate)
-                                }
-                                context.engine.messages.markAdAction(opaqueId: ad.opaqueId, media: false, fullscreen: false)
-                                self.performAction?(.url(url: ad.url, concealed: false, forceExternal: true, dismiss: false))
-                            }
-                        },
-                        moreAction: { [weak self] sourceNode in
-                            if let self {
-                                self.openMoreMenu?(sourceNode.view, adMessage)
-                            }
-                        }
-                    )
-                ),
-                environment: {},
-                containerSize: CGSize(width: maxWidth, height: 200.0)
-            )
-            if let adView = self.adView.view {
-                if adView.superview == nil {
-                    self.view.addSubview(adView)
-                    
-                    adView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.25)
-                    adView.layer.animatePosition(from: CGPoint(x: 0.0, y: 64.0), to: .zero, duration: 0.4, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
-                }
-                transition.updateFrame(view: adView, frame: CGRect(origin: CGPoint(x: insets.left + floor((size.width - insets.left - insets.right - adSize.width) / 2.0), y: size.height - adSize.height - insets.bottom), size: adSize))
-            }
-        } else if let adView = self.adView.view, !self.isAnimatingOut {
-            self.isAnimatingOut = true
-            adView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.25, removeOnCompletion: false)
-            adView.layer.animatePosition(from: .zero, to: CGPoint(x: 0.0, y: 64.0), duration: 0.4, timingFunction: kCAMediaTimingFunctionSpring, removeOnCompletion: false, additive: true, completion: { _ in
-                adView.removeFromSuperview()
-                if self.adView.view === adView {
-                    self.adView = ComponentView<Empty>()
-                }
-                Queue.mainQueue().after(0.1) {
-                    adView.layer.removeAllAnimations()
-                }
-                self.isAnimatingOut = false
-            })
         }
     }
     
@@ -449,9 +271,6 @@ private final class UniversalVideoGalleryItemOverlayNode: GalleryOverlayContentN
             if let result = livePhotoButton.hitTest(buttonPoint, with: event) {
                 return result
             }
-        }
-        if let adView = self.adView.view, adView.superview === self.view, !self.isAnimatingOut, adView.frame.contains(point) {
-            return super.hitTest(point, with: event)
         }
         return nil
     }
@@ -2071,29 +1890,6 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
         }
         self.footerContentNode.setup(origin: item.originData, caption: item.caption, isAd: isAd)
         
-        if let contentInfo = item.contentInfo, case let .message(message, _) = contentInfo {
-            self.overlayContentNode.performAction = { [weak self] action in
-                guard let self, let item = self.item else {
-                    return
-                }
-                if case .url = action {
-                    self.pictureInPictureButtonPressed()
-                    Queue.mainQueue().after(0.3) {
-                        item.performAction(action)
-                    }
-                } else {
-                    item.performAction(action)
-                }
-            }
-            self.overlayContentNode.presentPremiumDemo = { [weak self] in
-                self?.presentPremiumDemo()
-            }
-            self.overlayContentNode.openMoreMenu = { [weak self] sourceView, adMessage in
-                self?.openMoreMenu(sourceView: sourceView, gesture: nil, adMessage: adMessage, isSettings: false, actionsOnTop: true)
-            }
-            self.overlayContentNode.setMessage(context: item.context, message: message)
-        }
-        
         var title: String?
         if let indexData = item.indexData {
             title = self.presentationData.strings.Items_NOfM("\(indexData.position + 1)", "\(indexData.totalCount)").string
@@ -3431,118 +3227,7 @@ final class UniversalVideoGalleryItemNode: ZoomableContentGalleryItemNode {
     }
     
     private func adMenuMainItems(message: Message) -> Signal<[ContextMenuItem], NoError> {
-        guard let adAttribute = message.adAttribute else {
-            return .single([])
-        }
-        
-        let context = self.context
-        let presentationData = self.presentationData
-        var actions: [ContextMenuItem] = []
-        if adAttribute.canReport {
-            actions.append(.action(ContextMenuActionItem(text: presentationData.strings.Chat_ContextMenu_AboutAd, textColor: .primary, textLayout: .twoLinesMax, textFont: .custom(font: Font.regular(presentationData.listsFontSize.baseDisplaySize - 1.0), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Info"), color: theme.actionSheet.primaryTextColor)
-            }, iconSource: nil, action: { [weak self] _, f in
-                f(.dismissWithoutContent)
-                if let navigationController = self?.baseNavigationController() as? NavigationController {
-                    navigationController.pushViewController(AdsInfoScreen(context: context, mode: .channel, forceDark: true))
-                }
-            })))
-            
-            actions.append(.action(ContextMenuActionItem(text: presentationData.strings.Chat_ContextMenu_ReportAd, textColor: .primary, textLayout: .twoLinesMax, textFont: .custom(font: Font.regular(presentationData.listsFontSize.baseDisplaySize - 1.0), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Restrict"), color: theme.actionSheet.primaryTextColor)
-            }, iconSource: nil, action: { [weak self] _, f in
-                f(.default)
-                
-                let _ = (context.engine.messages.reportAdMessage(opaqueId: adAttribute.opaqueId, option: nil)
-                |> deliverOnMainQueue).start(next: { [weak self] result in
-                    if case let .options(title, options) = result {
-                        if let navigationController = self?.baseNavigationController() as? NavigationController {
-                            navigationController.pushViewController(
-                                AdsReportScreen(
-                                    context: context,
-                                    opaqueId: adAttribute.opaqueId,
-                                    title: title,
-                                    options: options,
-                                    forceDark: true,
-                                    completed: {
-                                        if let navigationController = self?.baseNavigationController() as? NavigationController, let chatController = navigationController.viewControllers.last as? ChatController {
-                                            chatController.removeAd(opaqueId: adAttribute.opaqueId)
-                                        }
-                                    }
-                                )
-                            )
-                        }
-                    }
-                })
-            })))
-            
-            actions.append(.separator)
-                           
-            actions.append(.action(ContextMenuActionItem(text: presentationData.strings.Chat_ContextMenu_RemoveAd, textColor: .primary, textLayout: .twoLinesMax, textFont: .custom(font: Font.regular(presentationData.listsFontSize.baseDisplaySize - 1.0), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Clear"), color: theme.actionSheet.primaryTextColor)
-            }, iconSource: nil, action: { [weak self] c, _ in
-                c?.dismiss(completion: {
-                    var replaceImpl: ((ViewController) -> Void)?
-                    let controller = context.sharedContext.makePremiumDemoController(context: context, subject: .noAds, forceDark: true, action: {
-                        let controller = context.sharedContext.makePremiumIntroController(context: context, source: .ads, forceDark: true, dismissed: nil)
-                        replaceImpl?(controller)
-                    }, dismissed: nil)
-                    replaceImpl = { [weak controller] c in
-                        controller?.replace(with: c)
-                    }
-                    if let navigationController = self?.baseNavigationController() as? NavigationController {
-                        navigationController.pushViewController(controller)
-                    }
-                })
-            })))
-        } else {
-            actions.append(.action(ContextMenuActionItem(text: presentationData.strings.SponsoredMessageMenu_Info, textColor: .primary, textLayout: .twoLinesMax, textFont: .custom(font: Font.regular(presentationData.listsFontSize.baseDisplaySize - 1.0), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Info"), color: theme.actionSheet.primaryTextColor)
-            }, iconSource: nil, action: { [weak self] _, f in
-                f(.dismissWithoutContent)
-                if let navigationController = self?.baseNavigationController() as? NavigationController {
-                    navigationController.pushViewController(AdInfoScreen(context: context, forceDark: true))
-                }
-            })))
-            
-            let premiumConfiguration = PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
-            if !context.isPremium && !premiumConfiguration.isPremiumDisabled {
-                actions.append(.action(ContextMenuActionItem(text: presentationData.strings.SponsoredMessageMenu_Hide, textColor: .primary, textLayout: .twoLinesMax, textFont: .custom(font: Font.regular(presentationData.listsFontSize.baseDisplaySize - 1.0), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Clear"), color: theme.actionSheet.primaryTextColor)
-                }, iconSource: nil, action: { [weak self] c, _ in
-                    c?.dismiss(completion: { [weak self] in
-                        self?.presentPremiumDemo()
-                    })
-                })))
-            }
-            
-            if !message.text.isEmpty {
-                actions.append(.separator)
-                actions.append(.action(ContextMenuActionItem(text: presentationData.strings.Conversation_ContextMenuCopy, icon: { theme in
-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
-                }, action: { [weak self] _, f in
-                    var messageEntities: [MessageTextEntity]?
-                    for attribute in message.attributes {
-                        if let attribute = attribute as? TextEntitiesMessageAttribute {
-                            messageEntities = attribute.entities
-                        }
-                    }
-                    
-                    storeMessageTextInPasteboard(message.text, entities: messageEntities)
-                    
-                    Queue.mainQueue().after(0.2, {
-                        guard let self, let controller = self.galleryController() else {
-                            return
-                        }
-                        controller.present(UndoOverlayController(presentationData: self.presentationData, content: .copy(text: presentationData.strings.Conversation_MessageCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
-                    })
-                    
-                    f(.default)
-                })))
-            }
-        }
-
-        return .single(actions)
+        return .single([])
     }
 
 

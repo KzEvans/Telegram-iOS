@@ -23,7 +23,6 @@ import SettingsUI
 import AppLock
 import AccountUtils
 import ContextUI
-import TelegramCallsUI
 import AuthorizationUI
 import ChatListUI
 import StoryContainerScreen
@@ -32,7 +31,6 @@ import PhoneNumberFormat
 import AttachmentUI
 import MinimizedContainer
 import BrowserUI
-import NewsFeedSupport
 
 final class UnauthorizedApplicationContext {
     let sharedContext: SharedAccountContextImpl
@@ -108,7 +106,6 @@ final class AuthorizedApplicationContext {
     let rootController: TelegramRootController
     let notificationController: NotificationContainerController
     
-    private let scheduledCallPeerDisposable = MetaDisposable()
     private var scheduledOpenExternalUrl: URL?
         
     private let passcodeStatusDisposable = MetaDisposable()
@@ -151,13 +148,9 @@ final class AuthorizedApplicationContext {
     
     private var applicationInForegroundDisposable: Disposable?
     
-    private var showCallsTab: Bool
-    private var showCallsTabDisposable: Disposable?
-    private var showNewsTab: Bool
-    private var showNewsTabDisposable: Disposable?
     private var enablePostboxTransactionsDiposable: Disposable?
     
-    init(sharedApplicationContext: SharedApplicationContext, mainWindow: Window1, context: AccountContextImpl, accountManager: AccountManager<TelegramAccountManagerTypes>, showCallsTab: Bool, reinitializedNotificationSettings: @escaping () -> Void) {
+    init(sharedApplicationContext: SharedApplicationContext, mainWindow: Window1, context: AccountContextImpl, accountManager: AccountManager<TelegramAccountManagerTypes>, reinitializedNotificationSettings: @escaping () -> Void) {
         self.sharedApplicationContext = sharedApplicationContext
         
         setupLegacyComponents(context: context)
@@ -168,10 +161,6 @@ final class AuthorizedApplicationContext {
         
         self.context = context
 
-        self.showCallsTab = showCallsTab
-        // `context.isPremium` is the stored account peer's from the context's creation (`AccountInitialData.premium`), so
-        // under `news_feed = premium` a Premium account's tab bar is built with News, not given it once the peer is read.
-        self.showNewsTab = isNewsFeedEnabled(appConfiguration: context.currentAppConfiguration.with { $0 }, isPremium: context.isPremium)
         // Before the root controller: its chat list comes from the factory, which follows this decision.
         let _ = context.sharedContextImpl.latchChatListV2(appConfiguration: context.currentAppConfiguration.with { $0 }, accountId: context.account.id)
         // Before the root controller too: its Settings tab follows this decision.
@@ -258,7 +247,7 @@ final class AuthorizedApplicationContext {
         }
         
         if self.rootController.rootTabController == nil {
-            self.rootController.addRootControllers(showCallsTab: self.showCallsTab, showNewsTab: self.showNewsTab)
+            self.rootController.addRootControllers()
         }
         if let tabsController = self.rootController.viewControllers.first as? TabBarController, !tabsController.controllers.isEmpty, tabsController.selectedIndex >= 0 {
             let controller = tabsController.controllers[tabsController.selectedIndex]
@@ -811,54 +800,10 @@ final class AuthorizedApplicationContext {
             }
         })
         
-        let showCallsTabSignal = context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.callListSettings])
-        |> map { sharedData -> Bool in
-            var value = CallListSettings.defaultSettings.showTab
-            if let settings = sharedData.entries[ApplicationSpecificSharedDataKeys.callListSettings]?.get(CallListSettings.self) {
-                value = settings.showTab
-            }
-            return value
-        }
-        self.showCallsTabDisposable = (showCallsTabSignal |> deliverOnMainQueue).start(next: { [weak self] value in
-            if let strongSelf = self {
-                if strongSelf.showCallsTab != value {
-                    strongSelf.showCallsTab = value
-                    strongSelf.rootController.updateRootControllers(showCallsTab: value, showNewsTab: strongSelf.showNewsTab)
-                }
-            }
-        })
-
-        // `news_feed = premium` follows the account's Premium status too: the tab comes and goes with a subscription.
-        let isPremiumSignal = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
-        |> map { peer -> Bool in
-            return peer?.isPremium ?? false
-        }
-        |> distinctUntilChanged
-        self.showNewsTabDisposable = (combineLatest(context.appConfiguration, isPremiumSignal)
-        |> map { appConfiguration, isPremium -> Bool in
-            return isNewsFeedEnabled(appConfiguration: appConfiguration, isPremium: isPremium)
-        }
-        |> distinctUntilChanged
-        |> deliverOnMainQueue).start(next: { [weak self] value in
-            guard let self, self.showNewsTab != value else {
-                return
-            }
-            self.showNewsTab = value
-            self.rootController.updateRootControllers(showCallsTab: self.showCallsTab, showNewsTab: value)
-        })
-        
-        self.rootController.setForceInCallStatusBar((self.context.sharedContext as! SharedAccountContextImpl).currentCallStatusBarNode)
-        if let groupCallController = self.context.sharedContext.currentGroupCallController as? VoiceChatController {
-            if let overlayController = groupCallController.currentOverlayController {
-                groupCallController.parentNavigationController = self.rootController
-                self.rootController.presentOverlay(controller: overlayController, inGlobal: true, blockInteraction: false)
-            }
-        }
     }
     
     deinit {
         self.context.account.postbox.clearCaches()
-        self.showNewsTabDisposable?.dispose()
         self.context.account.shouldKeepOnlinePresence.set(.single(false))
         self.context.account.shouldBeServiceTaskMaster.set(.single(.never))
         self.loggedOutDisposable.dispose()
@@ -874,28 +819,10 @@ final class AuthorizedApplicationContext {
         self.termsOfServiceProceedToBotDisposable.dispose()
         self.watchNavigateToMessageDisposable.dispose()
         self.permissionsDisposable.dispose()
-        self.scheduledCallPeerDisposable.dispose()
     }
     
     func openNotificationSettings() {
         self.rootController.pushViewController(notificationsAndSoundsController(context: self.context, exceptionsList: nil))
-    }
-    
-    func startCall(peerId: EnginePeer.Id, isVideo: Bool) {
-        guard let appLockContext = self.context.sharedContext.appLockContext as? AppLockContextImpl else {
-            return
-        }
-        self.scheduledCallPeerDisposable.set((appLockContext.isCurrentlyLocked
-        |> filter {
-            !$0
-        }
-        |> take(1)
-        |> deliverOnMainQueue).start(next: { [weak self] _ in
-            guard let strongSelf = self else {
-                return
-            }
-            let _ = strongSelf.context.sharedContext.callManager?.requestCall(context: strongSelf.context, peerId: peerId, isVideo: isVideo, endCurrentIfAny: false)
-        }))
     }
     
     /// `completion` gets the controller the open put on the navigation stack (the chat, which may be the one already on

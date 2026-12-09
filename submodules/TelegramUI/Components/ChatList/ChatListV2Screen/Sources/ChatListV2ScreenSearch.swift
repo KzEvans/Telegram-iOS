@@ -13,9 +13,6 @@ import ChatListUI
 import TelegramNotices
 import ChatListHeaderComponent
 import SearchUI
-import AdsInfoScreen
-import AdsReportScreen
-import TelegramCallsUI
 
 // Search (reference 13): the old screen's hosting of `ChatListSearchContainerNode` through a `SearchDisplayController`
 // (CLC:4612-4754, CLCN:2199-2335), and its callbacks into the screen, copied from CLC (opening a message CLC:1578-1612,
@@ -186,14 +183,6 @@ extension ChatListV2Screen {
 
     /// The voice chat's overlay hides over the search (CLC:4688-4695, 4803-4810); it reads `isSearchActive`.
     private func updateVoiceChatOverlayVisibility() {
-        if let navigationController = self.navigationController as? NavigationController {
-            for controller in navigationController.globalOverlayControllers {
-                if let controller = controller as? VoiceChatOverlayController {
-                    controller.updateVisibility()
-                    break
-                }
-            }
-        }
     }
 
     func openMessageFromSearch(peer: EnginePeer, threadId: Int64?, messageId: EngineMessage.Id, deactivateOnAction: Bool) {
@@ -358,157 +347,6 @@ extension ChatListV2Screen {
     }
 
     func openAdInfo(node: ASDisplayNode, adPeer: AdPeer) {
-        let controller = self
-        let referenceView = node.view
-
-        let context = self.context
-        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-
-        var actions: [ContextMenuItem] = []
-        if adPeer.sponsorInfo != nil || adPeer.additionalInfo != nil {
-            actions.append(.action(ContextMenuActionItem(text: presentationData.strings.Chat_ContextMenu_AdSponsorInfo, textColor: .primary, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Channels"), color: theme.actionSheet.primaryTextColor)
-            }, iconSource: nil, action: { [weak self] c, _ in
-                let _ = self
-                var subItems: [ContextMenuItem] = []
-
-                subItems.append(.action(ContextMenuActionItem(text: presentationData.strings.Common_Back, textColor: .primary, icon: { theme in
-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Back"), color: theme.actionSheet.primaryTextColor)
-                }, iconSource: nil, iconPosition: .left, action: { c, _ in
-                    c?.popItems()
-                })))
-
-                subItems.append(.separator)
-
-                if let sponsorInfo = adPeer.sponsorInfo {
-                    subItems.append(.action(ContextMenuActionItem(text: sponsorInfo, textColor: .primary, textLayout: .multiline, textFont: .custom(font: Font.regular(floor(presentationData.listsFontSize.baseDisplaySize * 0.8)), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
-                        return nil
-                    }, iconSource: nil, action: { [weak self] c, _ in
-                        c?.dismiss(completion: {
-                            UIPasteboard.general.string = sponsorInfo
-
-                            if let self {
-                                self.present(UndoOverlayController(presentationData: presentationData, content: .copy(text: presentationData.strings.Chat_ContextMenu_AdSponsorInfoCopied), elevatedLayout: false, action: { _ in
-                                    return true
-                                }), in: .current)
-                            }
-                        })
-                    })))
-                }
-                if let additionalInfo = adPeer.additionalInfo {
-                    subItems.append(.action(ContextMenuActionItem(text: additionalInfo, textColor: .primary, textLayout: .multiline, textFont: .custom(font: Font.regular(floor(presentationData.listsFontSize.baseDisplaySize * 0.8)), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
-                        return nil
-                    }, iconSource: nil, action: { [weak self] c, _ in
-                        c?.dismiss(completion: {
-                            UIPasteboard.general.string = additionalInfo
-
-                            if let self {
-                                self.present(UndoOverlayController(presentationData: presentationData, content: .copy(text: presentationData.strings.Chat_ContextMenu_AdSponsorInfoCopied), elevatedLayout: false, action: { _ in
-                                    return true
-                                }), in: .current)
-                            }
-                        })
-                    })))
-                }
-
-                c?.pushItems(items: .single(ContextController.Items(content: .list(subItems))))
-            })))
-        }
-
-        actions.append(.action(ContextMenuActionItem(text: presentationData.strings.Chat_ContextMenu_AboutAd, textColor: .primary, textLayout: .twoLinesMax, textFont: .custom(font: Font.regular(presentationData.listsFontSize.baseDisplaySize - 1.0), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
-            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Info"), color: theme.actionSheet.primaryTextColor)
-        }, iconSource: nil, action: { [weak self] _, f in
-            f(.default)
-            if let self {
-                self.push(AdsInfoScreen(context: self.context, mode: .search))
-            }
-        })))
-
-        actions.append(.action(ContextMenuActionItem(text: presentationData.strings.Chat_ContextMenu_ReportAd, textColor: .primary, textLayout: .twoLinesMax, textFont: .custom(font: Font.regular(presentationData.listsFontSize.baseDisplaySize - 1.0), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
-            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Restrict"), color: theme.actionSheet.primaryTextColor)
-        }, iconSource: nil, action: { [weak self] _, f in
-            f(.default)
-
-            guard let navigationController = self?.navigationController as? NavigationController else {
-                return
-            }
-
-            let _ = (context.engine.messages.reportAdMessage(opaqueId: adPeer.opaqueId, option: nil)
-                     |> deliverOnMainQueue).start(next: { [weak navigationController] result in
-                if case let .options(title, options) = result {
-                    Queue.mainQueue().after(0.2) {
-                        navigationController?.pushViewController(
-                            AdsReportScreen(
-                                context: context,
-                                opaqueId: adPeer.opaqueId,
-                                title: title,
-                                options: options,
-                                completed: {
-                                }
-                            )
-                        )
-                    }
-                }
-            })
-        })))
-
-        actions.append(.separator)
-
-        actions.append(.action(ContextMenuActionItem(text: presentationData.strings.Chat_ContextMenu_RemoveAd, textColor: .primary, textLayout: .twoLinesMax, textFont: .custom(font: Font.regular(presentationData.listsFontSize.baseDisplaySize - 1.0), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
-            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Clear"), color: theme.actionSheet.primaryTextColor)
-        }, iconSource: nil, action: { [weak self] c, _ in
-            guard let navigationController = self?.navigationController as? NavigationController else {
-                return
-            }
-            c?.dismiss(completion: { [weak self] in
-                guard let self else {
-                    return
-                }
-                if context.isPremium {
-                    self.present(UndoOverlayController(presentationData: self.presentationData, content: .actionSucceeded(title: nil, text: self.presentationData.strings.ReportAd_Hidden, cancel: nil, destructive: false), elevatedLayout: false, action: { _ in
-                        return true
-                    }), in: .current)
-
-                    let _ = self.context.engine.accountData.updateAdMessagesEnabled(enabled: false).start()
-
-                    if let searchContentNode = self.v2SearchDisplayController?.contentNode as? ChatListSearchContainerNode {
-                        searchContentNode.removeAds()
-                    }
-                } else {
-                    var replaceImpl: ((ViewController) -> Void)?
-                    let demoController = context.sharedContext.makePremiumDemoController(context: context, subject: .noAds, forceDark: false, action: {
-                        let controller = context.sharedContext.makePremiumIntroController(context: context, source: .ads, forceDark: false, dismissed: nil)
-                        replaceImpl?(controller)
-                    }, dismissed: nil)
-                    replaceImpl = { [weak demoController] c in
-                        demoController?.replace(with: c)
-                    }
-                    navigationController.pushViewController(demoController)
-                }
-            })
-        })))
-
-        let contextController = makeContextController(presentationData: presentationData, source: .reference(AdsInfoContextReferenceContentSource(controller: controller, sourceView: referenceView, insets: .zero, contentInsets: .zero)), items: .single(ContextController.Items(content: .list(actions))), gesture: nil)
-        controller.presentInGlobalOverlay(contextController)
-    }
-}
-
-/// An ad's info menu anchor (CLC: `AdsInfoContextReferenceContentSource`).
-private final class AdsInfoContextReferenceContentSource: ContextReferenceContentSource {
-    let controller: ViewController
-    let sourceView: UIView
-    let insets: UIEdgeInsets
-    let contentInsets: UIEdgeInsets
-
-    init(controller: ViewController, sourceView: UIView, insets: UIEdgeInsets, contentInsets: UIEdgeInsets = UIEdgeInsets()) {
-        self.controller = controller
-        self.sourceView = sourceView
-        self.insets = insets
-        self.contentInsets = contentInsets
-    }
-
-    func transitionInfo() -> ContextControllerReferenceViewInfo? {
-        return ContextControllerReferenceViewInfo(referenceView: self.sourceView, contentAreaInScreenSpace: mainWindowScreenBounds.inset(by: self.insets), insets: self.contentInsets)
     }
 }
 

@@ -14,7 +14,6 @@ import AnimationCache
 import MultiAnimationRenderer
 import Photos
 import TextFormat
-import WalletContext
 
 public final class TelegramApplicationOpenUrlCompletion {
     public let completion: (Bool) -> Void
@@ -322,21 +321,6 @@ public enum ResolvedBotStartPeerType {
     case channel
 }
 
-public struct WalletSendRequest {
-    public enum Recipient {
-        case peer(EnginePeer, resolvedAddress: WalletUserAddress? = nil)
-        case address(String)
-    }
-
-    public let recipient: Recipient
-    public let amountNanograms: Int64?
-
-    public init(recipient: Recipient, amountNanograms: Int64?) {
-        self.recipient = recipient
-        self.amountNanograms = amountNanograms
-    }
-}
-
 public enum ResolvedUrl {
     case externalUrl(String)
     case urlAuth(String)
@@ -380,7 +364,7 @@ public enum ResolvedUrl {
     case storyFolder(peerId: EnginePeer.Id, id: Int64)
     case giftCollection(peerId: EnginePeer.Id, id: Int64)
     case sendGift(peerId: EnginePeer.Id?)
-    case sendGrams(transfer: WalletSendRequest?, tonConnectUrl: String? = nil)
+    case sendGrams
     case unknownDeepLink(path: String)
     case oauth(url: String)
     case createBot(parentBot: EnginePeer.Id, username: String?, title: String?)
@@ -1172,7 +1156,6 @@ public protocol TelegramRootControllerInterface: NavigationController {
     func openBirthdaySetup()
     func openPhotoSetup(completedWithUploadingImage: @escaping (UIImage, Signal<PeerInfoAvatarUploadStatus, NoError>) -> UIView?)
     func openAvatars()
-    func startNewCall()
 }
 
 public protocol QuickReplySetupScreenInitialData: AnyObject {
@@ -1478,27 +1461,6 @@ public enum EmojiStatusSelectionControllerMode {
     case quickReactionSelection(completion: () -> Void)
 }
 
-public enum WalletInfoScreenMode: Equatable, CaseIterable {
-    case wallet
-    case gram
-    case firstGrams
-    case recovery
-}
-
-public enum WalletImportScreenMode: Equatable {
-    case importWallet
-    case enterRecoveryPhrase
-    case enableBackup(expectedAddress: String)
-    case verify(words: [String], keyRotation: Bool = false, allowsRepeatedCompletion: Bool = false)
-}
-
-public enum WalletWordsScreenMode: Equatable {
-    case view
-    case verify
-    case replacement
-    case backupDisable(updateSecretPhrase: Bool)
-}
-
 /// What a feed bubble's text selection asks its host to do (the selection's menu: Copy, Share, Look Up, Speak,
 /// Translate; a feed bubble offers no Quote).
 public enum ChatMessageFeedTextSelectionAction {
@@ -1785,30 +1747,6 @@ public protocol SharedAccountContext: AnyObject {
     func makeStarsGiftScreen(context: AccountContext, message: EngineMessage) -> ViewController
     func makeStarsGiveawayBoostScreen(context: AccountContext, peerId: EnginePeer.Id, boost: ChannelBoostersContext.State.Boost) -> ViewController
     func makeStarsIntroScreen(context: AccountContext) -> ViewController
-    func makeWalletScreen(context: AccountContext, opensCollectibles: Bool) -> ViewController
-    func makeWalletReceiveScreen(context: AccountContext, address: String) -> ViewController
-    func makeWalletReceiveScreen(context: AccountContext, address: String, isOwnWallet: Bool) -> ViewController
-    func makeWalletReceiveScreen(context: AccountContext, address: String, appeared: @escaping () -> Void) -> ViewController
-    func makeWalletImportScreen(context: AccountContext, mode: WalletImportScreenMode, completion: (() -> Void)?) -> ViewController
-    func makeWalletSettingsScreen(context: AccountContext) -> ViewController
-    func makeWalletAppsScreen(context: AccountContext) -> ViewController
-    func makeWalletWordsScreen(context: AccountContext, words: [String], verify: Bool, dismissOnBackgroundOrLock: Bool, completion: (() -> Void)?) -> ViewController
-    func makeWalletWordsScreen(context: AccountContext, words: [String], mode: WalletWordsScreenMode, completion: (() -> Void)?) -> ViewController
-    func makeWalletInfoScreen(context: AccountContext, mode: WalletInfoScreenMode, completion: (() -> Void)?) -> ViewController
-    func makeWalletInfoScreen(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>), mode: WalletInfoScreenMode, completion: (() -> Void)?) -> ViewController
-    func makeWalletConnectScreen(context: AccountContext, walletContext: WalletContext, request: WalletContext.TonConnectRequest, cancelled: @escaping () -> Void, connect: @escaping (@escaping (Result<Void, WalletContext.WalletError>) -> Void) -> Void) -> ViewController
-    /// The TON Connect window. `requester`: a Telegram peer that asks instead of a dApp (a message widget's bot), its
-    /// avatar in the header; `ignoresTouchesFor`: seconds after it loads that it takes no touch (0 for a dApp).
-    func makeWalletTransferScreen(context: AccountContext, walletContext: WalletContext, request: WalletContext.TonConnectOperationRequest, requester: EnginePeer?, ignoresTouchesFor: Double, cancelled: @escaping () -> Void, confirm: @escaping (@escaping (Result<Void, WalletContext.WalletError>) -> Void) -> Void) -> ViewController
-    func makeWalletTransactionScreen(context: AccountContext, transaction: WalletContext.Transaction, fromChat: Bool, decryptCommentOnOpen: Bool) -> ViewController
-    func makeWalletTransactionScreen(context: AccountContext, walletContext: WalletContext, transaction: WalletContext.Transaction, fromChat: Bool, decryptCommentOnOpen: Bool) -> ViewController
-    func makeWalletTransactionScreen(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>), walletContext: WalletContext, transaction: WalletContext.Transaction, fromChat: Bool, decryptCommentOnOpen: Bool) -> ViewController
-    func makeWalletTransactionPreviewScreen(context: AccountContext, walletContext: WalletContext, preparedTransfer: WalletContext.PreparedTransfer, dismissSendScreen: @escaping () -> Void) -> ViewController
-    func makeWalletTransactionPreviewScreen(context: AccountContext, walletContext: WalletContext, address: String, amount: Int64, sendAll: Bool, comment: String?, initialFee: Int64?, dismissSendScreen: @escaping () -> Void) -> ViewController
-    func makeWalletTransactionPreviewScreen(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>), walletContext: WalletContext, address: String, amount: Int64, sendAll: Bool, comment: String?, initialFee: Int64?, dismissSendScreen: @escaping () -> Void) -> ViewController
-    func makeWalletTransactionPreviewScreen(context: AccountContext, walletContext: WalletContext, address: String, recipientPeer: EnginePeer?, collectible: WalletContext.Collectible, comment: String?, dismissSendScreen: @escaping () -> Void) -> ViewController
-    func makeWalletCollectibleScreen(context: AccountContext, walletContext: WalletContext, collectible: WalletContext.Collectible, stickerHost: WalletCollectibleStickerHost?, collectibleSent: @escaping (String) -> Void, giftUpdated: @escaping (StarGift.UniqueGift) -> Void) -> ViewController
-    func authorizeWalletAccess(context: AccountContext, completion: @escaping (Bool) -> Void)
     func makeGiftViewScreen(context: AccountContext, message: EngineMessage, shareStory: ((StarGift.UniqueGift) -> Void)?) -> ViewController
     func makeGiftViewScreen(context: AccountContext, gift: StarGift.UniqueGift, shareStory: ((StarGift.UniqueGift) -> Void)?, openChatTheme: (() -> Void)?, dismissed: (() -> Void)?) -> ViewController
     func makeGiftViewScreen(context: AccountContext, profileGift: ProfileGiftsContext.State.StarGift, profileGiftsContext: ProfileGiftsContext?, dismissed: (() -> Void)?) -> ViewController
@@ -2013,7 +1951,6 @@ public protocol AccountContext: AnyObject {
     var inAppPurchaseManager: InAppPurchaseManager? { get }
     var starsContext: StarsContext? { get }
     var tonContext: StarsContext? { get }
-    var walletContext: WalletContext? { get }
     var giftAuctionsManager: GiftAuctionsManager? { get }
     
     var currentLimitsConfiguration: Atomic<LimitsConfiguration> { get }
@@ -2434,30 +2371,6 @@ public struct GiftConfiguration {
     }
 }
 
-public struct WalletCollectibleStickerMenuState {
-    public let isOnCard: Bool
-    public let isStyled: Bool
-    public let canStyle: Bool
-    public let isStyleRestricted: Bool
-
-    public init(isOnCard: Bool, isStyled: Bool, canStyle: Bool, isStyleRestricted: Bool) {
-        self.isOnCard = isOnCard
-        self.isStyled = isStyled
-        self.canStyle = canStyle
-        self.isStyleRestricted = isStyleRestricted
-    }
-}
-
-public protocol WalletCollectibleStickerHost: AnyObject {
-    func stickerMenuState(collectible: WalletContext.Collectible) -> WalletCollectibleStickerMenuState?
-    func performStickerAction(collectible: WalletContext.Collectible, color: Bool)
-    func placeSticker(collectible: WalletContext.Collectible, color: Bool, sourceView: UIView) -> Bool
-    func stickerSilhouette(collectible: WalletContext.Collectible, side: CGFloat) -> (image: UIImage, frame: CGRect)?
-    func beginStickerTearOff(collectible: WalletContext.Collectible, sourceView: UIView, location: CGPoint) -> Bool
-    func updateStickerTearOff(location: CGPoint)
-    func endStickerTearOff()
-}
-
 public extension SharedAccountContext {
     /// A message preview whose content never asks to be laid out again.
     func makeChatMessagePreviewItem(context: AccountContext, messages: [EngineMessage], theme: PresentationTheme, strings: PresentationStrings, wallpaper: TelegramWallpaper, fontSize: PresentationFontSize, chatBubbleCorners: PresentationChatBubbleCorners, dateTimeFormat: PresentationDateTimeFormat, nameOrder: PresentationPersonNameOrder, forcedResourceStatus: FileMediaResourceStatus?, tapMessage: ((EngineMessage) -> Void)?, clickThroughMessage: ((UIView?, CGPoint?) -> Void)?, backgroundNode: ASDisplayNode?, availableReactions: AvailableReactions?, accountPeer: EnginePeer?, isCentered: Bool, isPreview: Bool, isStandalone: Bool, rank: String?, rankRole: ChatRankInfoScreenRole?, isGiftMessageComposerPreview: Bool, activateGiftMessageInput: (() -> Void)?) -> ListViewItem {
@@ -2483,11 +2396,5 @@ public extension SharedAccountContext {
     @MainActor
     func pushPeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, peer: EnginePeer, mode: PeerInfoControllerMode = .generic, avatarInitiallyExpanded: Bool = false, fromChat: Bool = false, source: ViewController? = nil, push: @escaping (ViewController) -> Void) {
         self.pushPeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, fromChat: fromChat, requestsContext: nil, source: source, push: push)
-    }
-}
-
-public extension SharedAccountContext {
-    func makeWalletScreen(context: AccountContext) -> ViewController {
-        return self.makeWalletScreen(context: context, opensCollectibles: false)
     }
 }

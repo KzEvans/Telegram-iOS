@@ -10,7 +10,6 @@ import ChatPresentationInterfaceState
 import ChatInterfaceState
 import TelegramNotices
 import PresentationDataUtils
-import TelegramCallsUI
 import AttachmentUI
 import WebUI
 import LegacyChatHeaderPanelComponent
@@ -647,20 +646,6 @@ func updateChatPresentationInterfaceStateImpl(
         selfController.saveInterfaceState(includeScrollState: false)
     }
     
-    if let navigationController = selfController.navigationController as? NavigationController, isTopmostChatController(selfController) {
-        var voiceChatOverlayController: VoiceChatOverlayController?
-        for controller in navigationController.globalOverlayControllers {
-            if let controller = controller as? VoiceChatOverlayController {
-                voiceChatOverlayController = controller
-                break
-            }
-        }
-        
-        if let controller = voiceChatOverlayController {
-            controller.updateVisibility()
-        }
-    }
-     
     selfController.presentationInterfaceStatePromise.set(selfController.presentationInterfaceState)
     
     if case .tag = selfController.chatDisplayNode.historyNode.tag {

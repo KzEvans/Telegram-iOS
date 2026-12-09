@@ -20,7 +20,6 @@ import LanguageLinkPreviewUI
 import PeerInfoUI
 import InviteLinksUI
 import UndoUI
-import TelegramCallsUI
 import WallpaperBackgroundNode
 import BotPaymentsUI
 import ContextUI
@@ -1701,9 +1700,8 @@ final class ChatRecentActionsControllerNode: ViewControllerTracingNode {
                         break
                     case .starsTopup:
                         break
-                    case let .joinVoiceChat(peerId, invite):
-                        strongSelf.presentController(VoiceChatJoinScreen(context: strongSelf.context, peerId: peerId, invite: invite, join: { call in
-                        }), .window(.root), nil)
+                    case .joinVoiceChat:
+                        break
                     case .importStickers:
                         break
                     case .startAttach:

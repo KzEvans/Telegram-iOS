@@ -15,7 +15,6 @@ swift_library(
         "//submodules/TelegramStringFormatting",
         "//submodules/AccountContext",
         "//submodules/TelegramUIPreferences",
-        "//submodules/TelegramCallsUI",
         "//submodules/Display",
         "//submodules/UndoUI",
     ],

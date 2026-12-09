@@ -25,7 +25,6 @@ swift_library(
         "//submodules/PhotoResources",
         "//submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode",
         "//submodules/WebUI",
-        "//submodules/WalletContext",
         "//submodules/TemporaryCachedPeerDataManager",
     ],
     visibility = [

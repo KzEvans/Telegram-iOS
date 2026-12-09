@@ -76,7 +76,7 @@ final class NewsAddedFeedBinding {
     init(context: AccountContext) {
         // Held until News is first shown (`releaseRequests()`): loading News sends nothing.
         self.feed = context.engine.feed.addedFeedContext(filterId: 0, requestsHeld: true)
-        self.ads = NewsFeedAdsModel(engine: context.engine, feed: .added)
+        self.ads = NewsFeedAdsModel()
         let engine = context.engine
         let state = self.feed.state
         let ids = state
@@ -118,9 +118,6 @@ final class NewsAddedFeedBinding {
         })
         // Added's passes keep the visible content (live posts), so an ad arriving in a slot on screen moves nothing
         // above it.
-        self.ads.updated = { [weak self] in
-            self?.updated?(false)
-        }
     }
 
     deinit {
@@ -130,7 +127,6 @@ final class NewsAddedFeedBinding {
     /// News is shown for the first time: the feed's held requests go out.
     func releaseRequests() {
         self.feed.releaseRequests()
-        self.ads.releaseRequests()
     }
 
     /// A sponsored post reported (or hidden by the report's answer): it leaves the feed for the screen's lifetime.
@@ -161,7 +157,6 @@ final class NewsAddedFeedBinding {
         self.feed.reload()
         // The reload shows the feed anew: its ads are asked for again, and none keeps a post.
         self.ads.clearShown()
-        self.ads.refresh()
         self.updated?(false)
         // Offline the request waits for the connection instead of failing: give the rows back meanwhile.
         Queue.mainQueue().after(NewsReloadTracker.timeout, { [weak self] in
@@ -182,7 +177,6 @@ final class NewsAddedFeedBinding {
         self.jump = .loading
         // The jump replaces the rows: its ads are asked for again, and none keeps a post.
         self.ads.clearShown()
-        self.ads.refresh()
         let generation = self.jumpGeneration.begin()
         self.feed.jumpToNewest(completion: { [weak self] success in
             guard let self, !success, self.jumpGeneration.isCurrent(generation), self.jump == .loading else {
@@ -209,7 +203,6 @@ final class NewsAddedFeedBinding {
         }
         self.pullRefresh = (top, NewsAddedPullRequest(isLoadingNewer: state.isLoadingNewer, isLoadingInitial: state.isLoadingInitial))
         self.feed.loadNewer(force: true)
-        self.ads.refresh()
     }
 
     /// The refresh's result may be shown: the held-back posts become rows, marked fresh. A later reveal replaces these

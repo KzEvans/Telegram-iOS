@@ -7,7 +7,6 @@ import AccountContext
 import TelegramCore
 import TelegramPresentationData
 import SwiftSignalKit
-import TelegramCallsUI
 import AsyncListComponent
 import AvatarNode
 import ContextUI

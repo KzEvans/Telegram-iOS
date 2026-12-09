@@ -17,7 +17,6 @@ import TextLoadingEffect
 import TextSelectionNode
 import StreamingTextReveal
 import ShimmeringLinkNode
-import WalletContext
 
 public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode {
     public final class ContainerNode: ASDisplayNode {
@@ -2304,7 +2303,7 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
             if let item = self.item, item.associatedData.isSuspiciousPeer, item.message.effectivelyIncoming(item.context.account.peerId) {
                 return nil
             }
-            guard tonAddress.address.utf8.count == 48, WalletContext.transferAddress(from: tonAddress.address) != nil else {
+            guard tonAddress.address.utf8.count == 48 else {
                 return nil
             }
             return .tonAddress(tonAddress.address)

@@ -709,124 +709,6 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
             return
         }
         if case .liveStream = component.slice.item.storyItem.media {
-            if let visibleItem = view.visibleItems[component.slice.item.id], let itemView = visibleItem.view.view as? StoryItemContentComponent.View {
-
-                var sendPaidMessageStars = self.currentLiveStreamMessageStars
-                var isAdmin = false
-                var sendAsPeer: SendAsPeer?
-                if let visibleItemView = view.visibleItems[component.slice.item.id]?.view.view as? StoryItemContentComponent.View {
-                    if let liveChatStateValue = visibleItemView.liveChatState {
-                        if let minMessagePrice = liveChatStateValue.minMessagePrice {
-                            if let current = sendPaidMessageStars {
-                                if current < StarsAmount(value: minMessagePrice, nanos: 0) {
-                                    sendPaidMessageStars = StarsAmount(value: minMessagePrice, nanos: 0)
-                                }
-                            } else {
-                                sendPaidMessageStars = StarsAmount(value: minMessagePrice, nanos: 0)
-                            }
-                        }
-
-                        if let currentSendAsPeer = self.currentSendAsPeer {
-                            sendAsPeer = currentSendAsPeer
-                        } else {
-                            sendAsPeer = liveChatStateValue.defaultSendAs.flatMap { defaultSendAs in
-                                return self.sendAsData?.availablePeers.first(where: { $0.peer.id == defaultSendAs })
-                            }
-                        }
-
-                        if liveChatStateValue.isAdmin {
-                            if let sendAsPeer {
-                                isAdmin = sendAsPeer.peer.id == component.context.account.peerId
-                            } else {
-                                isAdmin = true
-                            }
-                        }
-                    }
-                }
-
-                if let call = itemView.mediaStreamCall {
-                    let focusedItem = component.slice.item
-                    guard let peerId = focusedItem.peerId else {
-                        return
-                    }
-                    guard let inputPanelView = view.inputPanel.view as? MessageInputPanelComponent.View else {
-                        return
-                    }
-
-                    switch inputPanelView.getSendMessageInput() {
-                    case let .text(text):
-                        if !text.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            var maxInputLength: Int?
-                            var maxEmojiCount: Int?
-                            let paramSets = LiveChatMessageParams(appConfig: component.context.currentAppConfiguration.with({ $0 }))
-                            let params = GroupCallMessagesContext.getStarAmountParamMapping(params: paramSets, value: isAdmin ? 1000000000 : sendPaidMessageStars?.value ?? 0)
-                            maxInputLength = params.maxLength
-                            maxEmojiCount = params.emojiCount
-
-                            var sendDisabledMinStars: Int64?
-                            if let maxInputLength, text.string.count > maxInputLength {
-                                sendDisabledMinStars = paramSets.paramSets.sorted(by: { $0.minStars < $1.minStars }).first(where: { $0.maxMessageLength >= text.string.count })?.minStars ?? 1000000000
-                            }
-                            if let maxEmojiCount {
-                                var emojiCount = 0
-                                let nsString = text.string as NSString
-                                var processedRanges = Set<Range<Int>>()
-                                nsString.enumerateSubstrings(in: NSRange(location: 0, length: nsString.length), options: .byComposedCharacterSequences, using: {
-                                    substring, range, _, _ in
-                                    if let substring, substring.isSingleEmoji {
-                                        emojiCount += 1
-                                        processedRanges.insert(range.lowerBound ..< range.upperBound)
-                                    }
-                                })
-                                let entities = generateChatInputTextEntities(text, generateLinks: false)
-                                for entity in entities {
-                                    if case .CustomEmoji = entity.type {
-                                        if !processedRanges.contains(entity.range) {
-                                            emojiCount += 1
-                                        }
-                                    }
-                                }
-                                if emojiCount > maxEmojiCount {
-                                    let absMaxEmojiCount = paramSets.paramSets.max(by: { $0.minStars < $1.minStars })?.maxEmojiCount ?? 10
-                                    if emojiCount > absMaxEmojiCount {
-                                        let presentationData = component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: component.theme)
-                                        view.component?.controller()?.present(textAlertController(context: component.context, updatedPresentationData: (presentationData, .single(presentationData)), title: nil, text: presentationData.strings.LiveStream_ErrorMaxAllowedEmoji_Text(Int32(absMaxEmojiCount)), actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), in: .window(.root))
-
-                                        return
-                                    }
-
-                                    sendDisabledMinStars = paramSets.paramSets.sorted(by: { $0.minStars < $1.minStars }).first(where: { $0.maxEmojiCount >= emojiCount })?.minStars ?? 1000000000
-                                }
-                            }
-
-                            if let sendDisabledMinStars {
-                                self.performPaidMessageAction(view: view, minStars: Int(sendDisabledMinStars))
-                                return
-                            }
-
-                            if let visibleItemView = view.visibleItems[component.slice.item.id]?.view.view as? StoryItemContentComponent.View {
-                                if !(visibleItemView.liveChatState?.isExpanded ?? true) {
-                                    visibleItemView.toggleLiveChatExpanded()
-                                }
-                                visibleItemView.scheduleScrollLiveChatToBottom()
-                            }
-
-                            let entities = generateChatInputTextEntities(text)
-
-                            call.sendMessage(fromId: sendAsPeer?.peer.id, isAdmin: isAdmin, text: text.string, entities: entities, paidStars: sendPaidMessageStars?.value)
-
-                            component.storyItemSharedState.replyDrafts.removeValue(forKey: EngineStoryId(peerId: peerId, id: focusedItem.storyItem.id))
-                            inputPanelView.clearSendMessageInput(updateState: true)
-
-                            self.currentLiveStreamMessageStars = nil
-                            view.state?.updated(transition: .spring(duration: 0.4))
-
-                            let controller = component.controller() as? StoryContainerScreen
-                            controller?.requestLayout(forceUpdate: true, transition: .animated(duration: 0.3, curve: .spring))
-                        }
-                    }
-                }
-            }
             return
         }
 
@@ -4459,10 +4341,9 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                             guard let visibleItem = view.visibleItems[component.slice.item.id], let itemView = visibleItem.view.view as? StoryItemContentComponent.View else {
                                 return false
                             }
-                            guard let call = itemView.mediaStreamCall else {
+                            guard itemView.mediaStreamCall != nil else {
                                 return false
                             }
-                            call.cancelSendStars()
                         }
                         return false
                     })
@@ -4474,39 +4355,6 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
     }
 
     private func commitSendStars(view: StoryItemSetContainerComponent.View, count: Int, delay: Bool) {
-        guard let component = view.component else {
-            return
-        }
-        guard case .liveStream = component.slice.item.storyItem.media else {
-            return
-        }
-        var isAdmin = false
-        guard let visibleItem = view.visibleItems[component.slice.item.id], let itemView = visibleItem.view.view as? StoryItemContentComponent.View else {
-            return
-        }
-        guard let call = itemView.mediaStreamCall else {
-            return
-        }
-        var sendAsPeer: SendAsPeer?
-        if let liveChatStateValue = itemView.liveChatState {
-            if let currentSendAsPeer = self.currentSendAsPeer {
-                sendAsPeer = currentSendAsPeer
-            } else {
-                sendAsPeer = liveChatStateValue.defaultSendAs.flatMap { defaultSendAs in
-                    return self.sendAsData?.availablePeers.first(where: { $0.peer.id == defaultSendAs })
-                }
-            }
-
-            if liveChatStateValue.isAdmin {
-                if let sendAsPeer {
-                    isAdmin = sendAsPeer.peer.id == component.context.account.peerId
-                } else {
-                    isAdmin = true
-                }
-            }
-        }
-
-        call.sendStars(fromId: sendAsPeer?.peer.id, isAdmin: isAdmin, amount: Int64(count), delay: delay)
     }
 
     func openSendAsSelection(view: StoryItemSetContainerComponent.View, sourceView: UIView, gesture: ContextGesture?) {

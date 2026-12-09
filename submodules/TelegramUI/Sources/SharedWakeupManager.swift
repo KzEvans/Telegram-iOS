@@ -4,7 +4,6 @@ import AVFAudio
 import UIKit
 import SwiftSignalKit
 import TelegramCore
-import TelegramCallsUI
 import AccountContext
 import UniversalMediaPlayer
 import TelegramAudio
