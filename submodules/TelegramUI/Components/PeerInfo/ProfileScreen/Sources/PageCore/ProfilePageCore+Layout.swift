@@ -63,7 +63,7 @@ extension ProfilePageCore {
     /// pass reads, the photo, the collapse stops, the music island and the balance pill. The host lays its content out
     /// with the returned layout (its cards' frames) after it.
     func layOutHeader(_ page: ProfilePageHeaderInput, transition: ComponentTransition) -> ProfilePageHeaderResult? {
-        guard let context = self.context, let presentationData = self.presentationData else {
+        guard let context = self.context, self.presentationData != nil else {
             return nil
         }
         let availableSize = page.size
