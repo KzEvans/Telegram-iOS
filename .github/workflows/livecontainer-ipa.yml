@@ -1,4 +1,4 @@
-name: LiveContainer compatibility IPA
+name: Build LiveContainer compatibility IPA
 
 on:
   push:
