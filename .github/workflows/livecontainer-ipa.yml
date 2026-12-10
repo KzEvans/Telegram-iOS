@@ -1,0 +1,116 @@
+name: LiveContainer compatibility IPA
+
+on:
+  push:
+    branches: [ci/livecontainer-cloudkit-compat]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 330
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - name: Prepare Xcode and build dependencies
+        run: |
+          xcode_version=$(jq -r .xcode versions.json)
+          sudo xcode-select -s "/Applications/Xcode_${xcode_version}.app/Contents/Developer"
+          xcodebuild -version
+          df -h .
+          git config submodule.submodules/TgVoipWebrtc/tgcalls.url https://github.com/TelegramMessenger/tgcalls.git
+          git submodule update --init --recursive --depth 1 --jobs 4
+          # The bundled fake-codesigning profiles expired on 2026-10-30. The IPA is
+          # re-signed after download, so skip rules_apple's profile expiration check.
+          plisttool=build-system/bazel-rules/rules_apple/tools/plisttool/plisttool.py
+          python3 - "$plisttool" <<'PY'
+          from pathlib import Path
+          import sys
+
+          path = Path(sys.argv[1])
+          source = path.read_text()
+          expiration_check = 'if expire and expire < datetime.datetime.now():'
+          if source.count(expiration_check) != 1:
+              sys.exit(f'Expected one fake-profile expiration check in {path}')
+          path.write_text(source.replace(expiration_check, 'if False:'))
+          PY
+
+      - name: Test compatibility configuration
+        run: python3 -m unittest discover -s build-system/Make/tests -p test_derive_livecontainer_config.py
+
+      - name: Build for iPhone
+        run: |
+          compatibility_config="$RUNNER_TEMP/livecontainer-configuration.json"
+          python3 build-system/Make/DeriveLiveContainerConfig.py \
+            build-system/appstore-configuration.json "$compatibility_config"
+          build_number=$(( $(git rev-list --count HEAD) + $(cat build_number_offset) ))
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+          python3 -u build-system/Make/Make.py build --continueOnError \
+            --configurationPath="$compatibility_config" \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --configuration=release_arm64 \
+            --buildNumber="$build_number"
+
+      - name: Package and verify the unsigned IPA
+        run: |
+          grep -Fxq 'telegram_enable_icloud = False' build-input/configuration-repository/variables.bzl
+          stage=$(mktemp -d)
+          unzip -q bazel-bin/Telegram/Telegram.ipa -d "$stage"
+          app="$stage/Payload/Telegram.app"
+          executable=$(plutil -extract CFBundleExecutable raw -o - "$app/Info.plist")
+          test -f "$app/$executable"
+          # Confirm the actual iPhone executable was built without an iCloud entitlement,
+          # before the signatures are removed for distribution as an unsigned IPA.
+          codesign --display --entitlements - --xml "$app" > "$stage/built-entitlements.plist"
+          python3 - "$stage/built-entitlements.plist" <<'PY'
+          import plistlib
+          import sys
+
+          with open(sys.argv[1], 'rb') as source:
+              entitlements = plistlib.load(source)
+          if not isinstance(entitlements, dict) or not entitlements:
+              sys.exit('Could not read built app entitlements')
+          if any(key.startswith('com.apple.developer.icloud-') or
+                 key == 'com.apple.developer.ubiquity-kvstore-identifier' for key in entitlements):
+              sys.exit('iCloud entitlement present in compatibility build')
+          PY
+          has_signature() {
+            grep -Eq '^[[:space:]]*cmd[[:space:]]+LC_CODE_SIGNATURE$' <<< "$1"
+          }
+          find "$app" -type f -print0 | while IFS= read -r -d '' binary; do
+            if [[ "$(file -b "$binary")" == *Mach-O* ]]; then
+              commands=$(xcrun otool -l "$binary")
+              if ! has_signature "$commands"; then
+                continue
+              fi
+              codesign --remove-signature "$binary"
+              commands=$(xcrun otool -l "$binary")
+              if has_signature "$commands"; then
+                echo "Signature remains on $binary" >&2
+                exit 1
+              fi
+            fi
+          done
+          find "$app" -depth -type d -name _CodeSignature -exec rm -r {} +
+          find "$app" -type f -name embedded.mobileprovision -delete
+          find "$stage/Payload" -type f -name '._*' -delete
+          xcrun vtool -arch arm64 -show-build "$app/$executable" | tee "$stage/platform.txt"
+          grep -Eq '^[[:space:]]*platform[[:space:]]+IOS$' "$stage/platform.txt"
+          ditto -c -k --norsrc --keepParent "$stage/Payload" "$RUNNER_TEMP/Telegram-LiveContainer-unsigned.ipa"
+          unzip -tq "$RUNNER_TEMP/Telegram-LiveContainer-unsigned.ipa"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Telegram-LiveContainer-unsigned
+          path: ${{ runner.temp }}/Telegram-LiveContainer-unsigned.ipa
+          if-no-files-found: error
