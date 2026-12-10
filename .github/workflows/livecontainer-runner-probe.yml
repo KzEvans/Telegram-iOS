@@ -1,0 +1,24 @@
+name: LiveContainer runner probe
+on:
+  push:
+    branches: [ci/livecontainer-runner-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 8
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check required Xcode and iPhone SDK
+        run: |
+          version=$(jq -er .xcode versions.json)
+          sudo xcode-select -s "/Applications/Xcode_${version}.app/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          echo "Required Xcode and iphoneos SDK are available."
