@@ -98,7 +98,6 @@ extension ProfilePageCore {
 
         // The pills: "when?" (a hidden last seen) and Balance (a wallet of at least 0.1 TON), as today's header.
         // Measured here for the layout (their colour does not change their size), drawn below in the header's.
-        let dateTimeFormat = presentationData.dateTimeFormat
         var statusBadgeTitle: String?
         if profileShowsHiddenStatusBadge(isHiddenStatus: snapshot.isHiddenStatus, isPremiumDisabled: PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isPremiumDisabled) {
             let title = strings.PeerInfo_HiddenStatusBadge

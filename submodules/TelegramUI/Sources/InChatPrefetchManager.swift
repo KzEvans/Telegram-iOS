@@ -30,6 +30,9 @@ final class InChatPrefetchManager {
     private var directionIsToLater: Bool = true
     
     private var contexts: [MediaId: PrefetchMediaContext] = [:]
+    private var visibleSearchVideos: [(Message, TelegramMediaFile)] = []
+    private var searchVideoPolicyDisposable: Disposable?
+    private var searchVideoWifiContactPeerIds: Set<PeerId>?
     private var searchVideoIds = Set<MediaId>()
     private var searchVideoFetches: [MediaId: Disposable] = [:]
     
@@ -39,6 +42,7 @@ final class InChatPrefetchManager {
     }
     
     deinit {
+        self.searchVideoPolicyDisposable?.dispose()
         for fetch in self.searchVideoFetches.values {
             fetch.dispose()
         }
@@ -50,6 +54,7 @@ final class InChatPrefetchManager {
     func updateAutoDownloadSettings(_ settings: MediaAutoDownloadSettings) {
         if self.settings != settings {
             self.settings = settings
+            self.updateSearchVideoFetches()
             self.update()
         }
     }
@@ -68,11 +73,69 @@ final class InChatPrefetchManager {
     }
 
     func updateVisibleSearchVideos(_ videos: [(Message, TelegramMediaFile)]) {
+        self.visibleSearchVideos = videos
+        if videos.isEmpty {
+            self.searchVideoPolicyDisposable?.dispose()
+            self.searchVideoPolicyDisposable = nil
+            self.searchVideoWifiContactPeerIds = nil
+        } else if self.searchVideoPolicyDisposable == nil {
+            // Unlike history's download options, do not treat offline as Wi-Fi.
+            self.searchVideoPolicyDisposable = (combineLatest(
+                self.context.account.networkType,
+                self.context.account.postbox.contactPeerIdsView()
+            )
+            |> deliverOnMainQueue).startStrict(next: { [weak self] networkType, contacts in
+                guard let self, !self.visibleSearchVideos.isEmpty else {
+                    return
+                }
+                let wifiContactPeerIds: Set<PeerId>? = networkType == .wifi ? contacts.peerIds : nil
+                if self.searchVideoWifiContactPeerIds != wifiContactPeerIds {
+                    self.searchVideoWifiContactPeerIds = wifiContactPeerIds
+                    self.updateSearchVideoFetches()
+                }
+            })
+        }
+        self.updateSearchVideoFetches()
+    }
+
+    private func searchVideoPeerType(for message: Message, contactPeerIds: Set<PeerId>) -> MediaAutoDownloadPeerType? {
+        let peerId = message.id.peerId
+        switch peerId.namespace {
+        case Namespaces.Peer.CloudUser:
+            return contactPeerIds.contains(peerId) ? .contact : .otherPrivate
+        case Namespaces.Peer.CloudGroup:
+            return .group
+        case Namespaces.Peer.CloudChannel:
+            // Supergroups share the channel namespace, so do not guess without peer data.
+            guard let channel = message.peers[peerId] as? TelegramChannel else {
+                return nil
+            }
+            if case .group = channel.info {
+                return .group
+            } else {
+                return .channel
+            }
+        default:
+            return nil
+        }
+    }
+
+    private func updateSearchVideoFetches() {
         var visibleIds = Set<MediaId>()
         var visibleVideos: [(Message, TelegramMediaFile)] = []
-        if self.options?.networkType == .wifi, self.context.sharedContext.currentAutomaticMediaDownloadSettings.wifi.enabled {
-            for (message, file) in videos {
-                guard self.searchVideoIds.contains(file.fileId) || self.searchVideoIds.count < 6 else {
+        if let contactPeerIds = self.searchVideoWifiContactPeerIds, self.settings.wifi.enabled {
+            let category = effectiveAutodownloadCategories(settings: self.settings, networkType: .wifi).video
+            // Use Int64 for sizes rather than narrowing the size of a large video.
+            let allowsPredownload = category.predownload && category.sizeLimit > 2 * 1024 * 1024
+            for (message, file) in self.visibleSearchVideos {
+                guard let peerType = self.searchVideoPeerType(for: message, contactPeerIds: contactPeerIds),
+                      isAutodownloadEnabledForPeerType(peerType, category: category) else {
+                    continue
+                }
+                let allowsDownload = category.sizeLimit == Int32.max || (file.size.map { $0 > 0 && $0 <= Int64(category.sizeLimit) } ?? false)
+                guard allowsDownload || allowsPredownload,
+                      NativeVideoContent.isHLSVideo(file: file) || (file.size ?? 0) > 0,
+                      self.searchVideoIds.contains(file.fileId) || self.searchVideoIds.count < 6 else {
                     continue
                 }
                 if visibleIds.insert(file.fileId).inserted {
