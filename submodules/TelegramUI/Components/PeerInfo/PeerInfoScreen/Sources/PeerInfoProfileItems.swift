@@ -234,20 +234,16 @@ func infoItems(
             if let birthday = cachedData.birthday {
                 let isBirthdayToday = hasBirthdayToday(birthday: birthday)
                 
-                var birthdayAction: ((ASDisplayNode, Promise<Bool>?) -> Void)?
+                let birthdayAction: ((ASDisplayNode, Promise<Bool>?) -> Void)?
                 if isMyProfile {
                     birthdayAction = { node, _ in
                         birthdayContextAction(node, nil, nil)
                     }
-                } else if isBirthdayToday && cachedData.disallowedGifts != TelegramDisallowedGifts.All {
-                    birthdayAction = { _, _ in
-                        interaction.openPremiumGift()
-                    }
+                } else {
+                    birthdayAction = nil
                 }
-                
-                items[currentPeerInfoSection]!.append(PeerInfoScreenLabeledValueItem(id: ItemBirthdate, context: context, label: isBirthdayToday ? presentationData.strings.UserInfo_BirthdayToday : presentationData.strings.UserInfo_Birthday, text: stringForCompactBirthday(birthday, strings: presentationData.strings, showAge: true), textColor: .primary, leftIcon: isBirthdayToday ? .birthday : nil, icon: isBirthdayToday ? .premiumGift : nil, action: birthdayAction, longTapAction: nil, iconAction: {
-                    interaction.openPremiumGift()
-                }, contextAction: birthdayContextAction, requestLayout: { _ in
+
+                items[currentPeerInfoSection]!.append(PeerInfoScreenLabeledValueItem(id: ItemBirthdate, context: context, label: isBirthdayToday ? presentationData.strings.UserInfo_BirthdayToday : presentationData.strings.UserInfo_Birthday, text: stringForCompactBirthday(birthday, strings: presentationData.strings, showAge: true), textColor: .primary, leftIcon: isBirthdayToday ? .birthday : nil, action: birthdayAction, contextAction: birthdayContextAction, requestLayout: { _ in
                 }))
             }
             

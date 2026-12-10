@@ -895,6 +895,10 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
         guard let context = (context as? ShareControllerAppAccountContext)?.context else {
             return
         }
+        if context.sharedContext.callManager == nil {
+            context.sharedContext.applicationBindings.openUrl("tel:\(formatPhoneNumber(number).replacingOccurrences(of: " ", with: ""))")
+            return
+        }
         let user: Signal<TelegramUser?, NoError>
         if let peer = subject.peer {
             user = context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peer.id))

@@ -2692,7 +2692,7 @@ public func peerInfoUserHeaderHasMore(_ user: TelegramUser, isSecretChat: Bool, 
     return !(isSecretChat && !isContact) && !user.flags.contains(.isSupport)
 }
 
-public func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: EngineCachedPeerData?, isOpenedFromChat: Bool, isExpanded: Bool, videoCallsEnabled: Bool, isSecretChat: Bool, isContact: Bool, threadInfo: EngineMessageHistoryThread.Info?) -> [PeerInfoHeaderButtonKey] {
+public func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: EngineCachedPeerData?, isOpenedFromChat: Bool, isExpanded: Bool, telegramCallsAvailable: Bool, videoCallsEnabled: Bool, isSecretChat: Bool, isContact: Bool, threadInfo: EngineMessageHistoryThread.Info?) -> [PeerInfoHeaderButtonKey] {
     var result: [PeerInfoHeaderButtonKey] = []
     if case let .user(user) = peer {
         if !isOpenedFromChat {
@@ -2700,7 +2700,7 @@ public func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: EngineCachedPee
         }
         var callsAvailable = false
         var videoCallsAvailable = false
-        if !user.isDeleted, user.botInfo == nil, !user.flags.contains(.isSupport) {
+        if telegramCallsAvailable, !user.isDeleted, user.botInfo == nil, !user.flags.contains(.isSupport) {
             if let cachedUserData = cachedData as? CachedUserData {
                 callsAvailable = cachedUserData.voiceCallsAvailable
                 videoCallsAvailable = cachedUserData.videoCallsAvailable
@@ -2759,7 +2759,7 @@ public func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: EngineCachedPee
                 canViewStats = false
             }
             
-            if hasVoiceChat || canStartVoiceChat {
+            if telegramCallsAvailable && (hasVoiceChat || canStartVoiceChat) {
                 result.append(.voiceChat)
             }
             if case let .broadcast(info) = channel.info, info.flags.contains(.hasMonoforum), !channel.hasPermission(.manageDirect) {
@@ -2818,7 +2818,7 @@ public func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: EngineCachedPee
             canStartVoiceChat = false
         }
 
-        if hasVoiceChat || canStartVoiceChat {
+        if telegramCallsAvailable && (hasVoiceChat || canStartVoiceChat) {
             result.append(.voiceChat)
         }
         result.append(.mute)

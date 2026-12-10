@@ -115,16 +115,6 @@ public final class HashtagSearchController: TelegramBaseController {
         
         self.displayNodeDidLoad()
     }
-
-    override public func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        self.controllerNode.isSearchVisible = true
-    }
-
-    override public func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        self.controllerNode.isSearchVisible = false
-    }
         
     public override func containerLayoutUpdated(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
         super.containerLayoutUpdated(layout, transition: transition)

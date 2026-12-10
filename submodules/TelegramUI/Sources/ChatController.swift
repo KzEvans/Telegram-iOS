@@ -9484,12 +9484,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         })
     }
     
-    public func setHashtagVideoPrefetching(_ active: Bool) {
-        if self.isNodeLoaded {
-            self.chatDisplayNode.historyNode.prefetchesVisibleSearchVideos = active
-        }
-    }
-
     private var isEmbeddedHashtagSearch: Bool {
         if self.parentController is HashtagSearchController {
             return true

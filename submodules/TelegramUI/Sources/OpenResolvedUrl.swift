@@ -1079,12 +1079,16 @@ func openResolvedUrlImpl(
             if let navigationController = navigationController {
                 navigationController.pushViewController(controller, animated: true)
             }
-        case let .premiumMultiGift(reference):
+        case .premiumMultiGift, .collectible, .auction, .giftCollection, .sendGift:
             dismissInput()
-            let controller = context.sharedContext.makePremiumGiftController(context: context, source: .deeplink(reference), completion: nil)
-            if let navigationController = navigationController {
-                navigationController.pushViewController(controller, animated: true)
-            }
+            progress?.set(.single(false))
+            present(textAlertController(
+                context: context,
+                updatedPresentationData: updatedPresentationData,
+                title: presentationData.strings.PeerInfo_PaneGifts,
+                text: presentationData.strings.Stars_Transaction_Unsupported_Title,
+                actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]
+            ), nil)
         case let .starsTopup(amount, purpose):
             dismissInput()
             if let starsContext = context.starsContext {
@@ -1702,8 +1706,6 @@ func openResolvedUrlImpl(
                     present(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: presentationData.strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
                 }
             })
-        case .collectible, .auction:
-            return
         case let .messageLink(link):
             if let link {
                 if let navigationController = navigationController {
@@ -1731,8 +1733,6 @@ func openResolvedUrlImpl(
                     navigationController?.pushViewController(controller)
                 })
             }
-        case .giftCollection, .sendGift:
-            return
         case let .unknownDeepLink(path):
             let _ = (context.engine.resolve.getDeepLinkInfo(path: path)
             |> deliverOnMainQueue).start(next: { result in

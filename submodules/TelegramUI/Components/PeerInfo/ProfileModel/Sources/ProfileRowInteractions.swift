@@ -73,13 +73,17 @@ public struct ProfileRowContext: Equatable {
     public var canEdit: Bool
     /// My Profile (slice 7b): the rows' Edit and Remove, no calls; the birthday's and bio's tap is the menu.
     public var isMyProfile: Bool
+    public var telegramCallsAvailable: Bool
+    public var giftSendingAvailable: Bool
 
-    public init(accountIsFromUS: Bool, birthdayGiftAllowed: Bool, canTranslateBio: Bool, canEdit: Bool = false, isMyProfile: Bool = false) {
+    public init(accountIsFromUS: Bool, birthdayGiftAllowed: Bool, canTranslateBio: Bool, canEdit: Bool = false, isMyProfile: Bool = false, telegramCallsAvailable: Bool = true, giftSendingAvailable: Bool = true) {
         self.accountIsFromUS = accountIsFromUS
         self.birthdayGiftAllowed = birthdayGiftAllowed
         self.canTranslateBio = canTranslateBio
         self.canEdit = canEdit
         self.isMyProfile = isMyProfile
+        self.telegramCallsAvailable = telegramCallsAvailable
+        self.giftSendingAvailable = giftSendingAvailable
     }
 }
 
@@ -99,10 +103,11 @@ public func profileRowInteraction(_ row: ProfileInfoRow, context: ProfileRowCont
             tip: isAnonymous && !context.accountIsFromUS ? .anonymousNumber : nil
         )
     case let .phone(_, isAnonymous):
-        var menu: [ProfileMenuEntry] = [
-            menuItem(.telegramCall, .call(isVideo: false)),
-            menuItem(.telegramVideoCall, .call(isVideo: true))
-        ]
+        var menu: [ProfileMenuEntry] = []
+        if context.telegramCallsAvailable {
+            menu.append(menuItem(.telegramCall, .call(isVideo: false)))
+            menu.append(menuItem(.telegramVideoCall, .call(isVideo: true)))
+        }
         if !isAnonymous {
             menu.append(menuItem(.phoneCall, .phoneCall))
         }
@@ -125,12 +130,12 @@ public func profileRowInteraction(_ row: ProfileInfoRow, context: ProfileRowCont
         return ProfileRowInteraction(tap: .perform(.shareUsername), menu: [menuItem(.copyGroupLink, .copyGroupLink)], iconAction: .showQrCode)
     case let .birthday(_, isToday) where context.isMyProfile:
         // My Profile (OBD:13-67): the tap is the menu, Edit first; the gift icon gifts yourself, as today's.
-        return ProfileRowInteraction(tap: .menu, menu: [menuItem(.editBirthday, .editBirthday), menuItem(.copyBirthday, .copyBirthday)], iconAction: isToday ? .sendGift : nil)
+        return ProfileRowInteraction(tap: .menu, menu: [menuItem(.editBirthday, .editBirthday), menuItem(.copyBirthday, .copyBirthday)], iconAction: isToday && context.giftSendingAvailable ? .sendGift : nil)
     case let .birthday(_, isToday):
         return ProfileRowInteraction(
-            tap: isToday && context.birthdayGiftAllowed ? .perform(.sendGift) : .none,
+            tap: isToday && context.giftSendingAvailable && context.birthdayGiftAllowed ? .perform(.sendGift) : .none,
             menu: [menuItem(.copyBirthday, .copyBirthday)],
-            iconAction: isToday ? .sendGift : nil
+            iconAction: isToday && context.giftSendingAvailable ? .sendGift : nil
         )
     case .fakeChannelWarning(canCopy: false), .scamChannelWarning(canCopy: false), .fakeGroupWarning(canCopy: false), .scamGroupWarning(canCopy: false):
         // Nothing to copy: no menu, as today's (6a review M3).

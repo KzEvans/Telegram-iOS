@@ -67,7 +67,6 @@ swift_library(
         "//submodules/TelegramUI/Components/DCTAnimationCacheImpl",
         "//submodules/TelegramUI/Components/DCTMultiAnimationRendererImpl",
         "//submodules/TextFormat",
-        "//submodules/WalletContext",
         "//submodules/TelegramAudio",
         "//submodules/MediaPlayer:UniversalMediaPlayer",
         "//submodules/MusicAlbumArtResources",
