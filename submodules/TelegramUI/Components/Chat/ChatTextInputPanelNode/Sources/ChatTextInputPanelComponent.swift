@@ -83,7 +83,6 @@ public final class ChatTextInputPanelComponent: Component {
         public enum Kind: Equatable {
             case empty
             case stars(count: Int, isFilled: Bool)
-            case liveMicrophone(call: AnyObject?)
             
             public static func ==(lhs: Kind, rhs: Kind) -> Bool {
                 switch lhs {
@@ -95,12 +94,6 @@ public final class ChatTextInputPanelComponent: Component {
                     }
                 case let .stars(count, isFilled):
                     if case .stars(count, isFilled) = rhs {
-                        return true
-                    } else {
-                        return false
-                    }
-                case let .liveMicrophone(lhsCall):
-                    if case let .liveMicrophone(rhsCall) = rhs, lhsCall === rhsCall {
                         return true
                     } else {
                         return false
@@ -171,7 +164,6 @@ public final class ChatTextInputPanelComponent: Component {
     let leftAction: LeftAction?
     let secondaryLeftAction: LeftAction?
     let rightAction: RightAction?
-    let secondaryRightAction: RightAction?
     let sendAsConfiguration: SendAsConfiguration?
     let placeholder: String
     let isEnabled: Bool
@@ -196,7 +188,6 @@ public final class ChatTextInputPanelComponent: Component {
         leftAction: LeftAction?,
         secondaryLeftAction: LeftAction?,
         rightAction: RightAction?,
-        secondaryRightAction: RightAction?,
         sendAsConfiguration: SendAsConfiguration?,
         placeholder: String,
         isEnabled: Bool,
@@ -220,7 +211,6 @@ public final class ChatTextInputPanelComponent: Component {
         self.leftAction = leftAction
         self.secondaryLeftAction = secondaryLeftAction
         self.rightAction = rightAction
-        self.secondaryRightAction = secondaryRightAction
         self.sendAsConfiguration = sendAsConfiguration
         self.placeholder = placeholder
         self.isEnabled = isEnabled
@@ -262,9 +252,6 @@ public final class ChatTextInputPanelComponent: Component {
             return false
         }
         if lhs.rightAction != rhs.rightAction {
-            return false
-        }
-        if lhs.secondaryRightAction != rhs.secondaryRightAction {
             return false
         }
         if lhs.sendAsConfiguration != rhs.sendAsConfiguration {
@@ -973,10 +960,6 @@ public final class ChatTextInputPanelComponent: Component {
                 switch rightAction.kind {
                 case .empty:
                     panelNode.customRightAction = .empty
-                case let .liveMicrophone(call):
-                    panelNode.customSecondaryRightAction = .liveMicrophone(call: call, action: { sourceView in
-                        rightAction.action(sourceView)
-                    })
                 case let .stars(count, isFilled):
                     panelNode.customRightAction = .stars(count: count, isFilled: isFilled, action: { sourceView in
                         rightAction.action(sourceView)
@@ -988,27 +971,6 @@ public final class ChatTextInputPanelComponent: Component {
                 }
             } else {
                 panelNode.customRightAction = nil
-            }
-            
-            if let secondaryRightAction = component.secondaryRightAction {
-                switch secondaryRightAction.kind {
-                case .empty:
-                    panelNode.customSecondaryRightAction = .empty
-                case let .liveMicrophone(call):
-                    panelNode.customSecondaryRightAction = .liveMicrophone(call: call, action: { sourceView in
-                        secondaryRightAction.action(sourceView)
-                    })
-                case let .stars(count, isFilled):
-                    panelNode.customSecondaryRightAction = .stars(count: count, isFilled: isFilled, action: { sourceView in
-                        secondaryRightAction.action(sourceView)
-                    }, longPressAction: secondaryRightAction.longPressAction.flatMap { longPressAction in
-                        return { sourceView in
-                            longPressAction(sourceView)
-                        }
-                    })
-                }
-            } else {
-                panelNode.customSecondaryRightAction = nil
             }
             
             panelNode.customSendColor = component.sendColor

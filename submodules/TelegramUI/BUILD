@@ -35,7 +35,7 @@ filegroup(
 
 filegroup(
     name = "TelegramUIAssets",
-    srcs = glob(["Images.xcassets/**"]),
+    srcs = glob(["Images.xcassets/**"], exclude = ["Images.xcassets/News/**"]),
     visibility = ["//visibility:public"],
 )
 

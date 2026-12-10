@@ -5,7 +5,7 @@ swift_library(
     module_name = "ChatMessageNotificationItem",
     srcs = glob([
         "Sources/**/*.swift",
-    ]),
+    ], exclude = ["Sources/ChatCallNotificationItem.swift"]),
     copts = [
         "-warnings-as-errors",
     ],

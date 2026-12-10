@@ -177,7 +177,6 @@ final class StoryItemContentComponent: Component {
         private var liveCallStatsDisposable: Disposable?
         private var mediaStream: ComponentView<Empty>?
         private let activatePictureInPictureAction = ActionSlot<Action<Void>>()
-        private let deactivatePictureInPictureAction = ActionSlot<Void>()
         private var restorePictureInPicture: ((@escaping () -> Void) -> Void)?
         private var dismissWhileInPictureInPicture: (() -> Void)?
         private var loadingEffectView: StoryItemLoadingEffectView?

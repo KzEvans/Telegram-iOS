@@ -1105,16 +1105,6 @@ public final class MessageInputPanelComponent: Component {
                 } else {
                     rightAction = ChatTextInputPanelComponent.RightAction(kind: .empty, action: { _ in })
                 }
-                var secondaryRightAction: ChatTextInputPanelComponent.RightAction?
-                if component.isEmbeddedInCamera, let call = component.call, let liveChatState = component.liveChatState, !liveChatState.isUnifiedStream {
-                    secondaryRightAction = ChatTextInputPanelComponent.RightAction(kind: .liveMicrophone(call: call), action: { [weak self] sourceView in
-                        guard let self, let component = self.component else {
-                            return
-                        }
-                        let _ = component
-                    }, longPressAction: nil)
-                }
-                
                 var secondaryLeftAction: ChatTextInputPanelComponent.LeftAction?
                 if component.isEmbeddedInCamera {
                     secondaryLeftAction = ChatTextInputPanelComponent.LeftAction(kind: .settings, action: { [weak self] in
@@ -1149,7 +1139,6 @@ public final class MessageInputPanelComponent: Component {
                         }),
                         secondaryLeftAction: secondaryLeftAction,
                         rightAction: rightAction,
-                        secondaryRightAction: secondaryRightAction,
                         sendAsConfiguration: component.liveChatState?.isEnabled == true ? sendAsConfiguration : nil,
                         placeholder: (component.liveChatState == nil || component.liveChatState?.isEnabled == true) ? placeholder : component.strings.LiveStream_CommentsDisabledPlaceholder,
                         isEnabled: (component.liveChatState == nil || component.liveChatState?.isEnabled == true),

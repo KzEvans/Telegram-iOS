@@ -263,7 +263,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     private let notificationAuthorizationDisposable = MetaDisposable()
     
     private var replyFromNotificationsDisposables = DisposableSet()
-    private var watchedCallsDisposables = DisposableSet()
     
     private var _notificationTokenPromise: Promise<Data>?
     

@@ -965,32 +965,6 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             })))
         }
 
-        if data.messageActions.options.contains(.sendGift), !message.id.peerId.isTelegramNotifications {
-            let sendGiftTitle: String
-            var isIncoming = message.effectivelyIncoming(context.account.peerId)
-            for media in message.media {
-                if let action = media as? TelegramMediaAction, case let .starGiftUnique(_, isUpgrade, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = action.action {
-                    if isUpgrade && message.author?.id == context.account.peerId {
-                        isIncoming = true
-                    }
-                }
-            }
-            if message.id.peerId == context.account.peerId {
-                sendGiftTitle = chatPresentationInterfaceState.strings.Conversation_ContextMenuBuyGift
-            } else if isIncoming {
-                let peerName = message.peers[message.id.peerId].flatMap(EnginePeer.init)?.compactDisplayTitle ?? ""
-                sendGiftTitle = chatPresentationInterfaceState.strings.Conversation_ContextMenuSendGiftTo(peerName).string
-            } else {
-                sendGiftTitle = chatPresentationInterfaceState.strings.Conversation_ContextMenuSendAnotherGift
-            }
-            actions.append(.action(ContextMenuActionItem(text: sendGiftTitle, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Gift"), color: theme.actionSheet.primaryTextColor)
-            }, action: { _, f in
-                let _ = controllerInteraction.sendGift(message.id.peerId)
-                f(.dismissWithoutContent)
-            })))
-        }
-        
         if data.messageActions.options.contains(.sendScheduledNow) {
             actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.ScheduledMessages_SendNow, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Resend"), color: theme.actionSheet.primaryTextColor)

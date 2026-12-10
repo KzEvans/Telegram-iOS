@@ -5265,25 +5265,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 return
             }
             self.openEditMessageFactCheck(messageId: messageId)
-        }, sendGift: { [weak self] peerId in
-            guard let self else {
-                return
-            }
-            let _ = (self.context.engine.payments.premiumGiftCodeOptions(peerId: nil, onlyCached: true)
-            |> filter { !$0.isEmpty }
-            |> deliverOnMainQueue).start(next: { [weak self] giftOptions in
-                guard let self else {
-                    return
-                }
-                let premiumOptions = giftOptions.filter { $0.users == 1 }.map { CachedPremiumGiftOption(months: $0.months, currency: $0.currency, amount: $0.amount, botUrl: "", storeProductId: $0.storeProductId) }
-                
-                var hasBirthday = false
-                if let cachedUserData = self.contentData?.state.peerView?.cachedData as? CachedUserData {
-                    hasBirthday = hasBirthdayToday(cachedData: cachedUserData)
-                }
-                let controller = self.context.sharedContext.makeGiftOptionsController(context: context, peerId: peerId, premiumOptions: premiumOptions, hasBirthday: hasBirthday, completion: nil)
-                self.push(controller)
-            })
+        }, sendGift: { _ in
         }, openUniqueGift: { [weak self] slug in
             guard let self else {
                 return
