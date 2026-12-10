@@ -195,8 +195,8 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
             self.updateScrolling(transition: .easeInOut(duration: 0.2))
         })
         
-        if let initialGiftCollectionId {
-            self.setCurrentCollection(collection: .collection(Int32(initialGiftCollectionId)))
+        if let initialGiftCollectionId, let id = Int32(exactly: initialGiftCollectionId), id != 0, id != -1 {
+            self.setCurrentCollection(collection: .collection(id))
         }
         
         let _ = (context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
@@ -301,6 +301,9 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
     }
     
     public func addGiftsToCollection(id: Int32) {
+        guard self.peerId == self.context.account.peerId || self.canManage else {
+            return
+        }
         var collectionGiftsMaxCount: Int32 = 1000
         if let value = self.context.currentAppConfiguration.with({ $0 }).data?["stargifts_collection_gifts_limit"] as? Double {
             collectionGiftsMaxCount = Int32(value)
@@ -415,12 +418,9 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
         self.giftsListView.pageColor = self.pageColor
         self.giftsListView.tintsColors = self.followsLookSwitch
         self.giftsListView.baseTheme = self.baseTheme
-        self.giftsListView.addToCollection = { [weak self] in
-            guard let self else {
-                return
-            }
-            if case let .collection(id) = collection {
-                self.addGiftsToCollection(id: id)
+        if (self.peerId == self.context.account.peerId || self.canManage), case let .collection(id) = collection {
+            self.giftsListView.addToCollection = { [weak self] in
+                self?.addGiftsToCollection(id: id)
             }
         }
         self.giftsListView.onContentUpdated = { [weak self] in

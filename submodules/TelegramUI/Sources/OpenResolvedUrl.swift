@@ -1087,7 +1087,7 @@ func openResolvedUrlImpl(
             if let navigationController = navigationController {
                 navigationController.pushViewController(controller, animated: true)
             }
-        case .premiumMultiGift, .collectible, .auction, .giftCollection, .sendGift:
+        case .premiumMultiGift, .collectible, .auction, .sendGift:
             dismissInput()
             progress?.set(.single(false))
             present(textAlertController(
@@ -1141,7 +1141,15 @@ func openResolvedUrlImpl(
                 }
             }
         case .sendGrams:
-            break
+            dismissInput()
+            progress?.set(.single(false))
+            present(textAlertController(
+                context: context,
+                updatedPresentationData: updatedPresentationData,
+                title: nil,
+                text: presentationData.strings.Wallet_Unavailable,
+                actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]
+            ), nil)
         case .ton:
             dismissInput()
             if let tonContext = context.tonContext {
@@ -1737,6 +1745,62 @@ func openResolvedUrlImpl(
                 
                 context.sharedContext.pushPeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: .storyAlbum(id: id), push: { controller in
                     navigationController?.pushViewController(controller)
+                })
+            }
+        case let .giftCollection(peerId, id):
+            dismissInput()
+            let showUnavailable = {
+                present(textAlertController(
+                    context: context,
+                    updatedPresentationData: updatedPresentationData,
+                    title: presentationData.strings.PeerInfo_PaneGifts,
+                    text: presentationData.strings.Gift_View_UnavailableTitle,
+                    actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]
+                ), nil)
+            }
+            // Collections use Int32 IDs; 0 and -1 are reserved for the All and Create tabs.
+            guard let collectionId = Int32(exactly: id), collectionId != 0, collectionId != -1,
+                  let collectionNavigationController = navigationController ?? (context.sharedContext.mainWindow?.viewController as? NavigationController) else {
+                progress?.set(.single(false))
+                showUnavailable()
+                return
+            }
+            progress?.set(.single(true))
+            Task { @MainActor [weak collectionNavigationController] in
+                defer {
+                    progress?.set(.single(false))
+                }
+                let peer = await context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)).get()
+                guard collectionNavigationController != nil else {
+                    return
+                }
+                guard let peer else {
+                    showUnavailable()
+                    return
+                }
+                switch peer {
+                case let .user(user) where !user.isDeleted && user.botInfo == nil && !user.flags.contains(.isSupport):
+                    break
+                case let .channel(channel) where !channel.isMonoForum:
+                    guard case .broadcast = channel.info else {
+                        showUnavailable()
+                        return
+                    }
+                default:
+                    showUnavailable()
+                    return
+                }
+                let available = await (isStarGiftCollectionAvailable(account: context.account, peerId: peer.id, collectionId: collectionId)
+                |> timeout(8.0, queue: .mainQueue(), alternate: .single(false))).get()
+                guard let collectionNavigationController else {
+                    return
+                }
+                guard available else {
+                    showUnavailable()
+                    return
+                }
+                context.sharedContext.pushPeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: .giftCollection(id: Int64(collectionId)), push: { [weak collectionNavigationController] controller in
+                    collectionNavigationController?.pushViewController(controller)
                 })
             }
         case let .unknownDeepLink(path):

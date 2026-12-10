@@ -14,6 +14,7 @@ struct ProfileEntryArguments {
     var hintGroupInCommon: EnginePeer.Id?
     var sharedMediaFromForumTopic: (EnginePeer.Id, Int64)?
     var forceHasGifts = false
+    var opensGiftCollection = false
     /// Today's flag for `.upgradableGifts` (slice 6a), passed to the data as today's; its channel branch applies no filter.
     var switchToUpgradableGifts = false
     var sourceMessageId: EngineMessage.Id?
@@ -32,8 +33,11 @@ struct ProfileEntryArguments {
             self.sourceMessageId = messageId
         case let .monoforum(channelId):
             self.sharedMediaFromForumTopic = (channelId, peerId.toInt64())
-        case .gifts, .giftCollection, .myProfileGifts:
+        case .gifts, .myProfileGifts:
             self.forceHasGifts = true
+        case .giftCollection:
+            self.forceHasGifts = true
+            self.opensGiftCollection = true
         case .upgradableGifts:
             self.forceHasGifts = true
             self.switchToUpgradableGifts = true
@@ -189,6 +193,7 @@ final class ProfileScreenInitialData {
                 // The account's privacy (today's for any of its profiles, PIS:2342-2346): My Profile's edit rows read it.
                 privacySettings: privacySettings.get(),
                 forceHasGifts: entryArguments.forceHasGifts,
+                opensGiftCollection: entryArguments.opensGiftCollection,
                 switchToUpgradableGifts: entryArguments.switchToUpgradableGifts,
                 hidesSavedMessagesChats: entryArguments.hidesSavedMessagesChats,
                 // An uncached story list doesn't hold the tabs back (the user's decision of 2026-11-12): Posts is

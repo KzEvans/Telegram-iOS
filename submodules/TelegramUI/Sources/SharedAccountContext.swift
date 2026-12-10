@@ -3849,6 +3849,8 @@ private func peerInfoControllerImpl(context: AccountContext, updatedPresentation
             switchToRecommendedChannels = true
         case .gifts:
             switchToGiftsTarget = .generic
+        case let .giftCollection(id):
+            switchToGiftsTarget = .collection(id)
         case .upgradableGifts:
             switchToGiftsTarget = .upgradable
         case .groupsInCommon:

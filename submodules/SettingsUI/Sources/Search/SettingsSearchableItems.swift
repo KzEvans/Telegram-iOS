@@ -3566,7 +3566,7 @@ private func proxySearchableItems(context: AccountContext, servers: [ProxyServer
             break
         }
     }
-    if hasSocksServers {
+    if context.sharedContext.callManager != nil && hasSocksServers {
         items.append(
             SettingsSearchableItem(
                 id: "data/proxy/use-for-calls",

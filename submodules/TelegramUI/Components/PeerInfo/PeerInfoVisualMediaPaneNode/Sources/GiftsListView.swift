@@ -784,57 +784,68 @@ final class GiftsListView: UIView {
         var emptyResultsAreVisible = false
         if self.resultsAreEmpty && self.isCollection {
             let sideInset: CGFloat = 44.0
-            let emptyTextSpacing: CGFloat = 18.0
+            let canAddToCollection = self.addToCollection != nil
+            let emptyTextSpacing: CGFloat = canAddToCollection ? 18.0 : 0.0
             
             self.emptyResultsClippingView.isHidden = false
+            self.emptyResultsAnimation.view?.removeFromSuperview()
             
             let emptyResultsTitleSize = self.emptyResultsTitle.update(
                 transition: .immediate,
                 component: AnyComponent(
                     MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_EmptyCollection_Title, font: Font.semibold(17.0), textColor: presentationData.theme.list.itemPrimaryTextColor)),
+                        text: .plain(NSAttributedString(string: canAddToCollection ? presentationData.strings.PeerInfo_Gifts_EmptyCollection_Title : presentationData.strings.QrStudio_Gifts_EmptyTitle, font: Font.semibold(17.0), textColor: presentationData.theme.list.itemPrimaryTextColor)),
                         horizontalAlignment: .center
                     )
                 ),
                 environment: {},
                 containerSize: CGSize(width: params.size.width - sideInset * 2.0, height: params.size.height)
             )
-            let emptyResultsTextSize = self.emptyResultsText.update(
-                transition: .immediate,
-                component: AnyComponent(
-                    MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_EmptyCollection_Text, font: Font.regular(15.0), textColor: presentationData.theme.list.itemSecondaryTextColor)),
-                        horizontalAlignment: .center
-                    )
-                ),
-                environment: {},
-                containerSize: CGSize(width: params.size.width - sideInset * 2.0, height: params.size.height)
-            )
-            let buttonAttributedString = NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_EmptyCollection_Action, font: Font.semibold(17.0), textColor: presentationData.theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
-            let emptyResultsActionSize = self.emptyResultsAction.update(
-                transition: .immediate,
-                component: AnyComponent(
-                    ButtonComponent(
-                        background: ButtonComponent.Background(
-                            style: .glass,
-                            color: presentationData.theme.list.itemCheckColors.fillColor,
-                            foreground: presentationData.theme.list.itemCheckColors.foregroundColor,
-                            pressedColor: presentationData.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
-                        ),
-                        content: AnyComponentWithIdentity(
-                            id: AnyHashable(buttonAttributedString.string),
-                            component: AnyComponent(MultilineTextComponent(text: .plain(buttonAttributedString)))
-                        ),
-                        isEnabled: true,
-                        action: { [weak self] in
-                            self?.addToCollection?()
-                        }
-                    )
-                ),
-                environment: {},
-                containerSize: CGSize(width: 240.0, height: 52.0)
-            )
-  
+            let emptyResultsTextSize: CGSize
+            let emptyResultsActionSize: CGSize
+            if canAddToCollection {
+                emptyResultsTextSize = self.emptyResultsText.update(
+                    transition: .immediate,
+                    component: AnyComponent(
+                        MultilineTextComponent(
+                            text: .plain(NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_EmptyCollection_Text, font: Font.regular(15.0), textColor: presentationData.theme.list.itemSecondaryTextColor)),
+                            horizontalAlignment: .center
+                        )
+                    ),
+                    environment: {},
+                    containerSize: CGSize(width: params.size.width - sideInset * 2.0, height: params.size.height)
+                )
+                let buttonAttributedString = NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_EmptyCollection_Action, font: Font.semibold(17.0), textColor: presentationData.theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
+                emptyResultsActionSize = self.emptyResultsAction.update(
+                    transition: .immediate,
+                    component: AnyComponent(
+                        ButtonComponent(
+                            background: ButtonComponent.Background(
+                                style: .glass,
+                                color: presentationData.theme.list.itemCheckColors.fillColor,
+                                foreground: presentationData.theme.list.itemCheckColors.foregroundColor,
+                                pressedColor: presentationData.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
+                            ),
+                            content: AnyComponentWithIdentity(
+                                id: AnyHashable(buttonAttributedString.string),
+                                component: AnyComponent(MultilineTextComponent(text: .plain(buttonAttributedString)))
+                            ),
+                            isEnabled: true,
+                            action: { [weak self] in
+                                self?.addToCollection?()
+                            }
+                        )
+                    ),
+                    environment: {},
+                    containerSize: CGSize(width: 240.0, height: 52.0)
+                )
+            } else {
+                emptyResultsTextSize = .zero
+                emptyResultsActionSize = .zero
+                self.emptyResultsText.view?.removeFromSuperview()
+                self.emptyResultsAction.view?.removeFromSuperview()
+            }
+
             let emptyTotalHeight = emptyResultsTitleSize.height + emptyTextSpacing + emptyResultsTextSize.height + emptyTextSpacing + emptyResultsActionSize.height
             let emptyLayout = peerInfoGiftsEmptyStateLayout(size: params.size, contentTopInset: contentTopInset, visibleHeight: visibleHeight, bottomInset: bottomInset, contentHeight: emptyTotalHeight)
             let emptyTitleY = emptyLayout.contentMinY
@@ -855,7 +866,7 @@ final class GiftsListView: UIView {
                 view.bounds = CGRect(origin: .zero, size: emptyResultsTitleFrame.size)
                 panelTransition.setPosition(view: view, position: emptyResultsTitleFrame.center)
             }
-            if let view = self.emptyResultsText.view {
+            if canAddToCollection, let view = self.emptyResultsText.view {
                 if view.superview == nil {
                     view.alpha = 0.0
                     fadeTransition.setAlpha(view: view, alpha: 1.0)
@@ -864,7 +875,7 @@ final class GiftsListView: UIView {
                 view.bounds = CGRect(origin: .zero, size: emptyResultsTextFrame.size)
                 panelTransition.setPosition(view: view, position: emptyResultsTextFrame.center)
             }
-            if let view = self.emptyResultsAction.view {
+            if canAddToCollection, let view = self.emptyResultsAction.view {
                 if view.superview == nil {
                     view.alpha = 0.0
                     fadeTransition.setAlpha(view: view, alpha: 1.0)

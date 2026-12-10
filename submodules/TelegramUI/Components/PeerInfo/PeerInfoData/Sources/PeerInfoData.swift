@@ -1136,6 +1136,7 @@ public func peerInfoScreenData(
     sharedMediaFromForumTopic: (EnginePeer.Id, Int64)?,
     privacySettings: Signal<AccountPrivacySettings?, NoError>,
     forceHasGifts: Bool,
+    opensGiftCollection: Bool,
     switchToUpgradableGifts: Bool,
     hidesSavedMessagesChats: Bool,
     /// true: tabs wait for a story list never cached (today's screen); false: it reads as no stories (v2).
@@ -1653,6 +1654,12 @@ public func peerInfoScreenData(
                     availablePanes = nil
                 }
                 
+                if opensGiftCollection, profileGiftsContext != nil, availablePanes?.contains(.gifts) != true {
+                    var panes = availablePanes ?? []
+                    panes.insert(.gifts, at: panes.first == .stories ? 1 : 0)
+                    availablePanes = panes
+                }
+
                 if var currentAvailablePanes = availablePanes, let cachedData = peerView.cachedData as? CachedUserData, let mainProfileTab = cachedData.mainProfileTab {
                     let mainTabKey = PeerInfoPaneKey(tab: mainProfileTab)
                     if currentAvailablePanes.contains(mainTabKey) && currentAvailablePanes.first != mainTabKey {
@@ -1966,6 +1973,12 @@ public func peerInfoScreenData(
                     availablePanes = nil
                 }
                 
+                if opensGiftCollection, availablePanes?.contains(.gifts) != true {
+                    var panes = availablePanes ?? []
+                    panes.insert(.gifts, at: panes.first == .stories ? 1 : 0)
+                    availablePanes = panes
+                }
+
                 if var currentAvailablePanes = availablePanes, let cachedData = peerView.cachedData as? CachedChannelData, let mainProfileTab = cachedData.mainProfileTab {
                     let mainTabKey = PeerInfoPaneKey(tab: mainProfileTab)
                     if currentAvailablePanes.contains(mainTabKey) && currentAvailablePanes.first != mainTabKey {
