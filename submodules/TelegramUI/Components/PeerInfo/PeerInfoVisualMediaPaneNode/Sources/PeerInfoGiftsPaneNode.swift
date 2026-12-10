@@ -71,7 +71,6 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
     private let profileGifts: ProfileGiftsContext
     private let canManage: Bool
     private var peer: EnginePeer?
-    private let initialGiftCollectionId: Int64?
     
     private var resultsAreEmpty = false
     public private(set) var isBottomPanelVisible = false
@@ -145,7 +144,6 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
         self.profileGiftsCollections = profileGiftsCollections
         self.profileGifts = profileGifts
         self.canManage = canManage
-        self.initialGiftCollectionId = initialGiftCollectionId
         
         if let value = context.currentAppConfiguration.with({ $0 }).data?["stargifts_collections_limit"] as? Double {
             self.collectionsMaxCount = Int(value)
@@ -153,9 +151,21 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
             self.collectionsMaxCount = 6
         }
         
+        // A deep link starts with the requested list. The on-screen swap needs two mounted siblings.
+        let initialGifts: ProfileGiftsContext
+        if let initialGiftCollectionId, let id = Int32(exactly: initialGiftCollectionId), id != 0, id != -1 {
+            self.currentCollection = .collection(id)
+            initialGifts = profileGiftsCollections.giftsContextForCollection(id: id)
+            if case .ready = initialGifts.currentState?.dataState {
+                initialGifts.reload()
+            }
+        } else {
+            initialGifts = profileGifts
+        }
+
         self.backgroundNode = ASDisplayNode()
         self.scrollNode = ASScrollNode()
-        self.giftsListView = GiftsListView(context: context, peerId: peerId, profileGifts: profileGifts, giftsCollections: profileGiftsCollections, canSelect: false)
+        self.giftsListView = GiftsListView(context: context, peerId: peerId, profileGifts: initialGifts, giftsCollections: profileGiftsCollections, canSelect: false)
                 
         super.init()
                 
@@ -164,10 +174,19 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
         
         self.statusPromise.set(self.giftsListView.status)
         self.ready.set(self.giftsListView.isReady)
-        
+
+        if (self.peerId == self.context.account.peerId || self.canManage), case let .collection(id) = self.currentCollection {
+            self.giftsListView.addToCollection = { [weak self] in
+                self?.addGiftsToCollection(id: id)
+            }
+        }
+
         self.giftsListView.onContentUpdated = { [weak self] in
             guard let self else {
                 return
+            }
+            if case .collection = self.currentCollection {
+                self.resultsAreEmpty = self.giftsListView.resultsAreEmpty
             }
             if let params = self.currentParams {
                 self.update(size: params.size, topInset: params.topInset, sideInset: params.sideInset, bottomInset: params.bottomInset, deviceMetrics: params.deviceMetrics, visibleHeight: params.visibleHeight, isScrollingLockedAtTop: params.isScrollingLockedAtTop, expandProgress: params.expandProgress, navigationHeight: params.navigationHeight, presentationData: params.presentationData, synchronous: true, transition: .immediate)
@@ -194,10 +213,6 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
             self.collections = state.collections
             self.updateScrolling(transition: .easeInOut(duration: 0.2))
         })
-        
-        if let initialGiftCollectionId, let id = Int32(exactly: initialGiftCollectionId), id != 0, id != -1 {
-            self.setCurrentCollection(collection: .collection(id))
-        }
         
         let _ = (context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
         |> deliverOnMainQueue).start(next: { [weak self] peer in
@@ -236,7 +251,7 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
         self.scrollNode.view.delegate = self
         self.scrollNode.view.scrollsToTop = false
         
-        if let tabSelectorView = self.tabSelector.view {
+        if let tabSelectorView = self.tabSelector.view, tabSelectorView.superview === self.scrollNode.view {
             self.scrollNode.view.insertSubview(self.giftsListView, aboveSubview: tabSelectorView)
         } else {
             self.scrollNode.view.insertSubview(self.giftsListView, at: 0)

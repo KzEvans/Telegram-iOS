@@ -1760,18 +1760,20 @@ func openResolvedUrlImpl(
             }
             // Collections use Int32 IDs; 0 and -1 are reserved for the All and Create tabs.
             guard let collectionId = Int32(exactly: id), collectionId != 0, collectionId != -1,
-                  let collectionNavigationController = navigationController ?? (context.sharedContext.mainWindow?.viewController as? NavigationController) else {
+                  let collectionNavigationController = navigationController ?? (context.sharedContext.mainWindow?.viewController as? NavigationController),
+                  let collectionOrigin = collectionNavigationController.topViewController else {
                 progress?.set(.single(false))
                 showUnavailable()
                 return
             }
+            let originTab = (collectionOrigin as? TabBarController)?.currentController
             progress?.set(.single(true))
-            Task { @MainActor [weak collectionNavigationController] in
+            Task { @MainActor [weak collectionNavigationController, weak collectionOrigin, weak originTab] in
                 defer {
                     progress?.set(.single(false))
                 }
                 let peer = await context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)).get()
-                guard collectionNavigationController != nil else {
+                guard let origin = collectionOrigin, collectionNavigationController?.topViewController === origin, (origin as? TabBarController)?.currentController === originTab else {
                     return
                 }
                 guard let peer else {
@@ -1792,15 +1794,18 @@ func openResolvedUrlImpl(
                 }
                 let available = await (isStarGiftCollectionAvailable(account: context.account, peerId: peer.id, collectionId: collectionId)
                 |> timeout(8.0, queue: .mainQueue(), alternate: .single(false))).get()
-                guard let collectionNavigationController else {
+                guard let collectionNavigationController, collectionNavigationController.topViewController === origin, (origin as? TabBarController)?.currentController === originTab else {
                     return
                 }
                 guard available else {
                     showUnavailable()
                     return
                 }
-                context.sharedContext.pushPeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: .giftCollection(id: Int64(collectionId)), push: { [weak collectionNavigationController] controller in
-                    collectionNavigationController?.pushViewController(controller)
+                context.sharedContext.pushPeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: .giftCollection(id: Int64(collectionId)), push: { [weak collectionNavigationController, weak origin, weak originTab] controller in
+                    guard let collectionNavigationController, let origin, collectionNavigationController.topViewController === origin, (origin as? TabBarController)?.currentController === originTab else {
+                        return
+                    }
+                    collectionNavigationController.pushViewController(controller)
                 })
             }
         case let .unknownDeepLink(path):

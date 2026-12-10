@@ -34,6 +34,7 @@ private final class SheetContent: CombinedComponent {
     let memberPeer: EnginePeer?
     let mode: PremiumBoostLevelsScreen.Mode
     let status: ChannelBoostStatus?
+    let authoritativeStatus: ChannelBoostStatus?
     let boostState: InternalBoostState.DisplayData?
     let bottomInset: CGFloat
     let boost: () -> Void
@@ -52,6 +53,7 @@ private final class SheetContent: CombinedComponent {
         memberPeer: EnginePeer?,
         mode: PremiumBoostLevelsScreen.Mode,
         status: ChannelBoostStatus?,
+        authoritativeStatus: ChannelBoostStatus?,
         boostState: InternalBoostState.DisplayData?,
         bottomInset: CGFloat,
         boost: @escaping () -> Void,
@@ -69,6 +71,7 @@ private final class SheetContent: CombinedComponent {
         self.memberPeer = memberPeer
         self.mode = mode
         self.status = status
+        self.authoritativeStatus = authoritativeStatus
         self.boostState = boostState
         self.bottomInset = bottomInset
         self.boost = boost
@@ -97,7 +100,7 @@ private final class SheetContent: CombinedComponent {
         if lhs.mode != rhs.mode {
             return false
         }
-        if lhs.status != rhs.status {
+        if lhs.status != rhs.status || lhs.authoritativeStatus != rhs.authoritativeStatus {
             return false
         }
         if lhs.boostState != rhs.boostState {
@@ -161,55 +164,52 @@ private final class SheetContent: CombinedComponent {
             
             let level: Int
             let boosts: Int
-            let remaining: Int?
             let progress: CGFloat
-            let myBoostCount: Int
             if let boostState = component.boostState {
                 level = Int(boostState.level)
                 boosts = Int(boostState.boosts)
                 if let nextLevelBoosts = boostState.nextLevelBoosts {
-                    remaining = max(0, Int(nextLevelBoosts - boostState.boosts))
                     progress = max(0.0, min(1.0, CGFloat(boostState.boosts - boostState.currentLevelBoosts) / CGFloat(nextLevelBoosts - boostState.currentLevelBoosts)))
                 } else {
-                    remaining = nil
                     progress = 1.0
                 }
-                myBoostCount = Int(boostState.myBoostCount)
             } else if let status = component.status {
                 level = status.level
                 boosts = status.boosts
                 if let nextLevelBoosts = status.nextLevelBoosts {
-                    remaining = max(0, nextLevelBoosts - status.boosts)
                     progress = max(0.0, min(1.0, CGFloat(status.boosts - status.currentLevelBoosts) / CGFloat(nextLevelBoosts - status.currentLevelBoosts)))
                 } else {
-                    remaining = nil
                     progress = 1.0
                 }
-                myBoostCount = 0
             } else {
                 level = 0
                 boosts = 0
-                remaining = nil
                 progress = 0.0
-                myBoostCount = 0
             }
                             
-            var textString = ""
+            // The progress animation can display the preceding level; do not use it for factual copy.
+            let authoritativeStatus = component.authoritativeStatus
+            let remaining = authoritativeStatus.flatMap { status in
+                status.nextLevelBoosts.map { max(0, $0 - status.boosts) }
+            }
+            let myBoostCount = authoritativeStatus != nil ? Int(component.boostState?.myBoostCount ?? 0) : 0
+            let genericText = isGroup ? strings.GroupBoost_AdditionalFeaturesText : strings.ChannelBoost_AdditionalFeaturesText
+            var textString = genericText
 
             var isCurrent = false
             switch component.mode {
             case let .owner(subject):
-                if let remaining {
+                if let status = authoritativeStatus, let remaining, remaining > 0 {
                     var needsSecondParagraph = true
                     
                     if let subject {
                         let requiredLevel = subject.requiredLevel(group: isGroup, context: context.component.context, configuration: premiumConfiguration)
                         
-                        let storiesString = strings.ChannelBoost_StoriesPerDay(Int32(level) + 1)
+                        let storiesString = strings.ChannelBoost_StoriesPerDay(Int32(status.level) + 1)
                         let valueString = strings.ChannelBoost_MoreBoosts(Int32(remaining))
                         switch subject {
                         case .stories:
-                            if level == 0 {
+                            if status.level == 0 {
                                 textString = isGroup ? strings.GroupBoost_EnableStoriesText(valueString).string : strings.ChannelBoost_EnableStoriesText(valueString).string
                             } else {
                                 textString = isGroup ? strings.GroupBoost_IncreaseLimitText(valueString, storiesString).string : strings.ChannelBoost_IncreaseLimitText(valueString, storiesString).string
@@ -246,11 +246,7 @@ private final class SheetContent: CombinedComponent {
                     } else {
                         let boostsString = strings.ChannelBoost_MoreBoostsNeeded_Boosts(Int32(remaining))
                         if myBoostCount > 0 {
-                            if remaining == 0 {
-                                textString = isGroup ? strings.GroupBoost_MoreBoostsNeeded_Boosted_Level_Text("\(level + 1)").string : strings.ChannelBoost_MoreBoostsNeeded_Boosted_Level_Text("\(level + 1)").string
-                            } else {
-                                textString = strings.ChannelBoost_MoreBoostsNeeded_Boosted_Text(boostsString).string
-                            }
+                            textString = strings.ChannelBoost_MoreBoostsNeeded_Boosted_Text(boostsString).string
                         } else {
                             textString = strings.ChannelBoost_MoreBoostsNeeded_Text(peerName, boostsString).string
                         }
@@ -259,8 +255,8 @@ private final class SheetContent: CombinedComponent {
                     if needsSecondParagraph {
                         textString += " \(isGroup ? strings.GroupBoost_PremiumUsersCanBoost : strings.ChannelBoost_PremiumUsersCanBoost)"
                     }
-                } else {
-                    textString = strings.ChannelBoost_MaxLevelReached_Text(peerName, "\(level)").string
+                } else if let status = authoritativeStatus, status.nextLevelBoosts == nil {
+                    textString = strings.ChannelBoost_MaxLevelReached_Text(peerName, "\(status.level)").string
                 }
             case let .user(mode):
                 switch mode {
@@ -268,8 +264,10 @@ private final class SheetContent: CombinedComponent {
                     let memberName = component.memberPeer?.compactDisplayTitle ?? ""
                     let timesString = strings.GroupBoost_MemberBoosted_Times(Int32(peerBoostCount))
                     let memberString = strings.GroupBoost_MemberBoosted(memberName, timesString).string
-                    if myBoostCount > 0 {
-                        if let remaining, remaining != 0 {
+                    if authoritativeStatus == nil {
+                        textString = memberString
+                    } else if myBoostCount > 0 {
+                        if let remaining, remaining > 0 {
                             let boostsString = strings.ChannelBoost_MoreBoostsNeeded_Boosts(Int32(remaining))
                             textString = "\(memberString) \(strings.ChannelBoost_MoreBoostsNeeded_Boosted_Text(boostsString).string)"
                         } else {
@@ -284,24 +282,20 @@ private final class SheetContent: CombinedComponent {
                     textString = strings.GroupBoost_BoostToUnrestrict(timesString, peerName).string
                     isCurrent = true
                 default:
-                    if let remaining {
+                    if let remaining, remaining > 0 {
                         let boostsString = strings.ChannelBoost_MoreBoostsNeeded_Boosts(Int32(remaining))
                         if myBoostCount > 0 {
-                            if remaining == 0 {
-                                textString = isGroup ? strings.GroupBoost_MoreBoostsNeeded_Boosted_Level_Text("\(level + 1)").string : strings.ChannelBoost_MoreBoostsNeeded_Boosted_Level_Text("\(level + 1)").string
-                            } else {
-                                textString = strings.ChannelBoost_MoreBoostsNeeded_Boosted_Text(boostsString).string
-                            }
+                            textString = strings.ChannelBoost_MoreBoostsNeeded_Boosted_Text(boostsString).string
                         } else {
                             textString = strings.ChannelBoost_MoreBoostsNeeded_Text(peerName, boostsString).string
                         }
-                    } else {
-                        textString = strings.ChannelBoost_MaxLevelReached_Text(peerName, "\(level)").string
+                    } else if let status = authoritativeStatus, status.nextLevelBoosts == nil {
+                        textString = strings.ChannelBoost_MaxLevelReached_Text(peerName, "\(status.level)").string
                     }
                     isCurrent = mode == .current
                 }
             case .features:
-                textString = isGroup ? strings.GroupBoost_AdditionalFeaturesText : strings.ChannelBoost_AdditionalFeaturesText
+                textString = genericText
             }
             
             let defaultTitle = strings.ChannelBoost_Level("\(level)").string
@@ -1383,6 +1377,7 @@ private final class PremiumBoostLevelsSheetComponent: CombinedComponent {
                         memberPeer: state.memberPeer,
                         mode: context.component.mode,
                         status: context.component.status,
+                        authoritativeStatus: state.latestBoostStatus,
                         boostState: state.boostState,
                         bottomInset: contentBottomInset,
                         boost: { [weak state] in
