@@ -543,7 +543,12 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         
         let baseAppBundleId = Bundle.main.bundleIdentifier!
         let appGroupName = "group.\(baseAppBundleId)"
-        try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .mainApp), privateAccessGroup: {
+        // Existing passcode records can still reference this keychain service after Wallet is removed.
+        try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(
+            appGroupIdentifier: appGroupName,
+            processRole: .mainApp,
+            biometricKeychainService: "org.telegram.ton-wallet.vault.v1.biometric"
+        ), privateAccessGroup: {
             BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
         })
         let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)

@@ -2549,8 +2549,10 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         
         entries.append(.checkSerializedData(experimentalSettings.checkSerializedData))
         entries.append(.enableQuickReactionSwitch(!experimentalSettings.disableQuickReaction))
-        entries.append(.experimentalCallMute(experimentalSettings.experimentalCallMute))
-        entries.append(.groupCallCustomEngine(experimentalSettings.groupCallCustomEngine))
+        if sharedContext.callManager != nil {
+            entries.append(.experimentalCallMute(experimentalSettings.experimentalCallMute))
+            entries.append(.groupCallCustomEngine(experimentalSettings.groupCallCustomEngine))
+        }
         
         entries.append(.playerV2(experimentalSettings.playerV2))
         
@@ -2606,11 +2608,13 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         entries.append(.sendDictationAudio(dictationAudio.count))
         // Rows are appended in stable-id order (ItemListControllerNode asserts it): 114, 115, 121, 122 and 123 are the
         // highest.
-        entries.append(.callVideoDebugControls(experimentalSettings.callVideoDebugControls))
-        entries.append(.groupCallScreenShareAsCamera(experimentalSettings.groupCallScreenShareAsCamera))
-        entries.append(.groupCallAv1ScreenSharing(experimentalSettings.groupCallAv1ScreenSharing))
-        entries.append(.groupCallDredLoss(experimentalSettings.groupCallDredLossOverride))
-        entries.append(.callDred(experimentalSettings.callDredOverride))
+        if sharedContext.callManager != nil {
+            entries.append(.callVideoDebugControls(experimentalSettings.callVideoDebugControls))
+            entries.append(.groupCallScreenShareAsCamera(experimentalSettings.groupCallScreenShareAsCamera))
+            entries.append(.groupCallAv1ScreenSharing(experimentalSettings.groupCallAv1ScreenSharing))
+            entries.append(.groupCallDredLoss(experimentalSettings.groupCallDredLossOverride))
+            entries.append(.callDred(experimentalSettings.callDredOverride))
+        }
 
         entries.append(.logTranslationRecognition(experimentalSettings.logLanguageRecognition))
         entries.append(.resetTranslationStates)

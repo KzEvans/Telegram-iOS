@@ -105,7 +105,7 @@ extension ProfileSnapshot {
         let badge = badges.credibility
 
         let isMuted = peerInfoIsChatMuted(peer: peer, peerNotificationSettings: data.peerNotificationSettings, threadNotificationSettings: data.threadNotificationSettings, globalNotificationSettings: data.globalNotificationSettings)
-        let buttonKeys = peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: peerInfoHeaderIsInUserChat(isOpenedFromChat: isOpenedFromChat, sharedMediaFromForumTopic: sharedMediaFromForumTopic), isExpanded: true, videoCallsEnabled: videoCallsEnabled, isSecretChat: isSecretChat, isContact: data.isContact, threadInfo: nil)
+        let buttonKeys = peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: peerInfoHeaderIsInUserChat(isOpenedFromChat: isOpenedFromChat, sharedMediaFromForumTopic: sharedMediaFromForumTopic), isExpanded: true, telegramCallsAvailable: context.sharedContext.callManager != nil, videoCallsEnabled: videoCallsEnabled, isSecretChat: isSecretChat, isContact: data.isContact, threadInfo: nil)
         var buttons: [ProfileButtonKind] = []
         for key in buttonKeys {
             switch key {
@@ -195,7 +195,7 @@ extension ProfileSnapshot {
                 hasPhone: user.phone != nil,
                 hasEncryptionKey: data.encryptionKeyFingerprint != nil,
                 sendsPaidMessages: cachedUserData?.sendPaidMessageStars != nil,
-                giftsDisallowed: cachedUserData?.disallowedGifts == TelegramDisallowedGifts.All,
+                giftsDisallowed: true,
                 walletAvailable: false,
                 canTranslateChat: canTranslateChats(context: context) && (cachedUserData?.flags.contains(.translationHidden) ?? false),
                 autoDeleteSeconds: autoDeleteSeconds,
@@ -205,7 +205,9 @@ extension ProfileSnapshot {
             rowContext: ProfileRowContext(
                 accountIsFromUS: accountIsFromUS,
                 birthdayGiftAllowed: cachedUserData?.disallowedGifts != TelegramDisallowedGifts.All,
-                canTranslateBio: cachedUserData?.about.flatMap { $0.isEmpty ? nil : canTranslateText($0) } ?? false
+                canTranslateBio: cachedUserData?.about.flatMap { $0.isEmpty ? nil : canTranslateText($0) } ?? false,
+                telegramCallsAvailable: context.sharedContext.callManager != nil,
+                giftSendingAvailable: false
             )
         )
         self.hasCommunity = data.linkedCommunityData != nil

@@ -70,9 +70,7 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
     private let profileGiftsCollections: ProfileGiftsCollectionsContext
     private let profileGifts: ProfileGiftsContext
     private let canManage: Bool
-    private let canGift: Bool
     private var peer: EnginePeer?
-    private let initialGiftCollectionId: Int64?
     
     private var resultsAreEmpty = false
     public private(set) var isBottomPanelVisible = false
@@ -139,15 +137,13 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
     
     private let collectionsMaxCount: Int
     
-    public init(context: AccountContext, peerId: EnginePeer.Id, chatControllerInteraction: ChatControllerInteraction, profileGiftsCollections: ProfileGiftsCollectionsContext, profileGifts: ProfileGiftsContext, canManage: Bool, canGift: Bool, initialGiftCollectionId: Int64?) {
+    public init(context: AccountContext, peerId: EnginePeer.Id, chatControllerInteraction: ChatControllerInteraction, profileGiftsCollections: ProfileGiftsCollectionsContext, profileGifts: ProfileGiftsContext, canManage: Bool, initialGiftCollectionId: Int64?) {
         self.context = context
         self.peerId = peerId
         self.chatControllerInteraction = chatControllerInteraction
         self.profileGiftsCollections = profileGiftsCollections
         self.profileGifts = profileGifts
         self.canManage = canManage
-        self.canGift = canGift
-        self.initialGiftCollectionId = initialGiftCollectionId
         
         if let value = context.currentAppConfiguration.with({ $0 }).data?["stargifts_collections_limit"] as? Double {
             self.collectionsMaxCount = Int(value)
@@ -155,9 +151,21 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
             self.collectionsMaxCount = 6
         }
         
+        // A deep link starts with the requested list. The on-screen swap needs two mounted siblings.
+        let initialGifts: ProfileGiftsContext
+        if let initialGiftCollectionId, let id = Int32(exactly: initialGiftCollectionId), id != 0, id != -1 {
+            self.currentCollection = .collection(id)
+            initialGifts = profileGiftsCollections.giftsContextForCollection(id: id)
+            if case .ready = initialGifts.currentState?.dataState {
+                initialGifts.reload()
+            }
+        } else {
+            initialGifts = profileGifts
+        }
+
         self.backgroundNode = ASDisplayNode()
         self.scrollNode = ASScrollNode()
-        self.giftsListView = GiftsListView(context: context, peerId: peerId, profileGifts: profileGifts, giftsCollections: profileGiftsCollections, canSelect: false)
+        self.giftsListView = GiftsListView(context: context, peerId: peerId, profileGifts: initialGifts, giftsCollections: profileGiftsCollections, canSelect: false)
                 
         super.init()
                 
@@ -166,10 +174,19 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
         
         self.statusPromise.set(self.giftsListView.status)
         self.ready.set(self.giftsListView.isReady)
-        
+
+        if (self.peerId == self.context.account.peerId || self.canManage), case let .collection(id) = self.currentCollection {
+            self.giftsListView.addToCollection = { [weak self] in
+                self?.addGiftsToCollection(id: id)
+            }
+        }
+
         self.giftsListView.onContentUpdated = { [weak self] in
             guard let self else {
                 return
+            }
+            if case .collection = self.currentCollection {
+                self.resultsAreEmpty = self.giftsListView.resultsAreEmpty
             }
             if let params = self.currentParams {
                 self.update(size: params.size, topInset: params.topInset, sideInset: params.sideInset, bottomInset: params.bottomInset, deviceMetrics: params.deviceMetrics, visibleHeight: params.visibleHeight, isScrollingLockedAtTop: params.isScrollingLockedAtTop, expandProgress: params.expandProgress, navigationHeight: params.navigationHeight, presentationData: params.presentationData, synchronous: true, transition: .immediate)
@@ -196,10 +213,6 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
             self.collections = state.collections
             self.updateScrolling(transition: .easeInOut(duration: 0.2))
         })
-        
-        if let initialGiftCollectionId {
-            self.setCurrentCollection(collection: .collection(Int32(initialGiftCollectionId)))
-        }
         
         let _ = (context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
         |> deliverOnMainQueue).start(next: { [weak self] peer in
@@ -238,7 +251,7 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
         self.scrollNode.view.delegate = self
         self.scrollNode.view.scrollsToTop = false
         
-        if let tabSelectorView = self.tabSelector.view {
+        if let tabSelectorView = self.tabSelector.view, tabSelectorView.superview === self.scrollNode.view {
             self.scrollNode.view.insertSubview(self.giftsListView, aboveSubview: tabSelectorView)
         } else {
             self.scrollNode.view.insertSubview(self.giftsListView, at: 0)
@@ -303,6 +316,9 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
     }
     
     public func addGiftsToCollection(id: Int32) {
+        guard self.peerId == self.context.account.peerId || self.canManage else {
+            return
+        }
         var collectionGiftsMaxCount: Int32 = 1000
         if let value = self.context.currentAppConfiguration.with({ $0 }).data?["stargifts_collection_gifts_limit"] as? Double {
             collectionGiftsMaxCount = Int32(value)
@@ -383,6 +399,14 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
     }
     
     private func displayUnpinScreen(gift: ProfileGiftsContext.State.StarGift, completion: (() -> Void)? = nil) {
+        let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+        let text = presentationData.strings.PeerInfo_Gifts_ToastPinLimit_Text(Int32(self.giftsListView.maxPinnedCount))
+        self.parentController?.present(UndoOverlayController(
+            presentationData: presentationData,
+            content: .info(title: nil, text: text, timeout: nil, customUndoText: nil),
+            elevatedLayout: true,
+            action: { _ in return false }
+        ), in: .window(.root))
     }
     
     func setCurrentCollection(collection: GiftCollection) {
@@ -417,12 +441,9 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
         self.giftsListView.pageColor = self.pageColor
         self.giftsListView.tintsColors = self.followsLookSwitch
         self.giftsListView.baseTheme = self.baseTheme
-        self.giftsListView.addToCollection = { [weak self] in
-            guard let self else {
-                return
-            }
-            if case let .collection(id) = collection {
-                self.addGiftsToCollection(id: id)
+        if (self.peerId == self.context.account.peerId || self.canManage), case let .collection(id) = collection {
+            self.giftsListView.addToCollection = { [weak self] in
+                self?.addGiftsToCollection(id: id)
             }
         }
         self.giftsListView.onContentUpdated = { [weak self] in
@@ -724,10 +745,15 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
             let panelEdgeEffectView: EdgeEffectView
             let panelContentContainer: UIView
             
-            var panelVisibility = params.expandProgress < 1.0 ? 0.0 : 1.0
-            if !self.canGift || self.resultsAreEmpty {
-                panelVisibility = 0.0
+            let showsCollectionAdd: Bool
+            if case .collection = self.currentCollection, self.peerId == self.context.account.peerId {
+                showsCollectionAdd = true
+            } else {
+                showsCollectionAdd = false
             }
+            // Sending is disabled; collection edits and channel gift notifications are still supported.
+            let hasPanel = !self.resultsAreEmpty && (showsCollectionAdd || self.canManage)
+            let panelVisibility: CGFloat = hasPanel && params.expandProgress >= 1.0 ? 1.0 : 0.0
             self.isBottomPanelVisible = panelVisibility > 0.0
             
             if let current = self.panelContentContainer {
@@ -737,6 +763,8 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
                 self.view.addSubview(panelContentContainer)
                 self.panelContentContainer = panelContentContainer
             }
+            panelContentContainer.isUserInteractionEnabled = panelVisibility > 0.0
+            panelContentContainer.accessibilityElementsHidden = panelVisibility == 0.0
             
             let panelTransition: ComponentTransition = .immediate
             if let current = self.panelEdgeEffectView {
@@ -757,31 +785,16 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
             
             let buttonInsets = ContainerViewLayout.concentricInsets(bottomInset: params.bottomInset, innerDiameter: 52.0 * 0.5, sideInset: sideInset + 30.0)
             
-            let buttonTitle: String
-            var buttonIconName: String?
-            if self.peerId == self.context.account.peerId {
-                if case .all = self.currentCollection {
-                    buttonTitle = params.presentationData.strings.PeerInfo_Gifts_Send
-                } else {
-                    buttonTitle = params.presentationData.strings.PeerInfo_Gifts_AddGiftsButton
-                    buttonIconName = "Item List/AddItemIcon"
-                }
-            } else {
-                buttonTitle = params.presentationData.strings.PeerInfo_Gifts_SendGift
-            }
-            
+            let buttonTitle = params.presentationData.strings.PeerInfo_Gifts_AddGiftsButton
             let buttonAttributedString = NSAttributedString(string: buttonTitle, font: Font.semibold(17.0), textColor: presentationData.theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
-            var buttonTitleContent: AnyComponent<Empty> = AnyComponent(MultilineTextComponent(text: .plain(buttonAttributedString)))
-            if let buttonIconName {
-                buttonTitleContent = AnyComponent(HStack([
-                    AnyComponentWithIdentity(id: "_icon", component: AnyComponent(BundleIconComponent(
-                        name: buttonIconName,
-                        tintColor: presentationData.theme.list.itemCheckColors.foregroundColor,
-                        maxSize: CGSize(width: 18.0, height: 18.0)
-                    ))),
-                    AnyComponentWithIdentity(id: "_title", component: buttonTitleContent)
-                ], spacing: 7.0))
-            }
+            let buttonTitleContent: AnyComponent<Empty> = AnyComponent(HStack([
+                AnyComponentWithIdentity(id: "_icon", component: AnyComponent(BundleIconComponent(
+                    name: "Item List/AddItemIcon",
+                    tintColor: presentationData.theme.list.itemCheckColors.foregroundColor,
+                    maxSize: CGSize(width: 18.0, height: 18.0)
+                ))),
+                AnyComponentWithIdentity(id: "_title", component: AnyComponent(MultilineTextComponent(text: .plain(buttonAttributedString))))
+            ], spacing: 7.0))
             
             let panelButtonSize = panelButton.update(
                 transition: transition,
@@ -807,19 +820,15 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
                 containerSize: CGSize(width: size.width - buttonInsets.left * 2.0, height: 52.0)
             )
             
-            var scrollOffset: CGFloat = max(0.0, size.height - params.visibleHeight)
-            
             let effectiveBottomInset = max(buttonInsets.bottom, bottomInset)
             let bottomPanelHeight = effectiveBottomInset + panelButtonSize.height + 8.0
-            if params.visibleHeight < 110.0 {
-                scrollOffset -= bottomPanelHeight
-            }
             
             if let panelButtonView = panelButton.view {
                 if panelButtonView.superview == nil {
                     panelContentContainer.addSubview(panelButtonView)
                 }
                 panelButtonView.frame = CGRect(origin: CGPoint(x: buttonInsets.left, y: 8.0), size: panelButtonSize)
+                panelButtonView.isHidden = !showsCollectionAdd
             }
             
             panelTransition.setFrame(view: panelContentContainer, frame: CGRect(origin: CGPoint(x: 0.0, y: size.height - bottomPanelHeight), size: CGSize(width: size.width, height: bottomPanelHeight)))
@@ -905,8 +914,10 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
             
             ComponentTransition.spring(duration: 0.4).setSublayerTransform(view: panelContentContainer, transform: CATransform3DMakeTranslation(0.0, bottomPanelHeight * (1.0 - panelVisibility), 0.0))
             
-            contentHeight += bottomPanelHeight
-            bottomScrollInset = bottomPanelHeight - 40.0
+            if hasPanel {
+                contentHeight += bottomPanelHeight
+                bottomScrollInset = bottomPanelHeight - 40.0
+            }
             contentHeight += params.bottomInset
             
             self.scrollNode.view.scrollIndicatorInsets = UIEdgeInsets(top: 50.0, left: 0.0, bottom: bottomScrollInset, right: 0.0)
@@ -926,23 +937,8 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
     }
         
     @objc private func buttonPressed() {
-        if self.peerId == self.context.account.peerId || self.canManage {
-            if case let .collection(id) = self.currentCollection {
-                self.addGiftsToCollection(id: id)
-            } else {
-                let _ = (self.context.account.stateManager.contactBirthdays
-                         |> take(1)
-                         |> deliverOnMainQueue).start(next: { [weak self] birthdays in
-                    guard let self else {
-                        return
-                    }
-                    let controller = self.context.sharedContext.makePremiumGiftController(context: self.context, source: .settings(birthdays), completion: nil)
-                    controller.navigationPresentation = .modal
-                    self.chatControllerInteraction.navigationController()?.pushViewController(controller)
-                })
-            }
-        } else {
-            self.chatControllerInteraction.sendGift(self.peerId)
+        if self.peerId == self.context.account.peerId, case let .collection(id) = self.currentCollection {
+            self.addGiftsToCollection(id: id)
         }
     }
     
@@ -1310,62 +1306,6 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
                 })
             })))
             
-            if case let .unique(uniqueGift) = gift.gift {
-                let pane: PeerInfoGiftsPaneNode = self
-                items.append(.action(ContextMenuActionItem(text: strings.PeerInfo_Gifts_Context_Transfer, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Peer Info/TransferIcon"), color: theme.contextMenu.primaryColor) }, action: { [weak pane] c, _ in
-                    c?.dismiss(completion: { [weak pane] in
-                        guard let pane else {
-                            return
-                        }
-                        let context: AccountContext = pane.context
-                        
-                        guard uniqueGift.hostPeerId == nil else {
-                            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                            let alertController = textAlertController(
-                                context: context,
-                                title: presentationData.strings.Gift_UnavailableAction_Title,
-                                text: presentationData.strings.Gift_UnavailableAction_Text,
-                                actions: [
-                                    TextAlertAction(type: .defaultAction, title: presentationData.strings.Gift_UnavailableAction_OpenFragment, action: {
-                                        context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: "https://fragment.com/gift/\(uniqueGift.slug)", forceExternal: true, presentationData: presentationData, navigationController: nil, dismissInput: {})
-                                    }),
-                                    TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {})
-                                ],
-                                actionLayout: .vertical
-                            )
-                            pane.parentController?.present(alertController, in: .window(.root))
-                            return
-                        }
-                        
-                        let _ = (context.account.stateManager.contactBirthdays
-                        |> take(1)
-                        |> deliverOnMainQueue).start(next: { [weak pane] birthdays in
-                            guard let pane, let reference = gift.reference else {
-                                return
-                            }
-                            var showSelf = false
-                            if pane.peerId.namespace == Namespaces.Peer.CloudChannel {
-                                showSelf = true
-                            }
-                            let transferStars = gift.transferStars ?? 0
-                            let controller = context.sharedContext.makePremiumGiftController(context: context, source: .starGiftTransfer(birthdays, reference, uniqueGift, transferStars, gift.canExportDate, showSelf, savedToProfile: gift.savedToProfile), completion: { peerIds in
-                                guard let peerId = peerIds.first else {
-                                    return .complete()
-                                }
-                                Queue.mainQueue().after(1.5, {
-                                    if transferStars > 0 {
-                                        context.starsContext?.load(force: true)
-                                    }
-                                })
-                                return profileGifts.transferStarGift(prepaid: transferStars == 0, reference: reference, peerId: peerId)
-                            }, withdraw: { reference, keepOnProfile, password in
-                                return profileGifts.withdrawStarGift(reference: reference, keepOnProfile: keepOnProfile, password: password)
-                            })
-                            pane.parentController?.push(controller)
-                        })
-                    })
-                })))
-            }
         }
         
         if canManage, case let .collection(id) = self.currentCollection {

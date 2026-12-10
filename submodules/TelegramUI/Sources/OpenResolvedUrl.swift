@@ -553,8 +553,16 @@ func openResolvedUrlImpl(
                     present(joinLinkPreviewController, nil)
                 }
             }
-        case .joinCall:
-            break
+        case .joinCall, .joinVoiceChat:
+            dismissInput()
+            progress?.set(.single(false))
+            present(textAlertController(
+                context: context,
+                updatedPresentationData: updatedPresentationData,
+                title: presentationData.strings.Call_ConnectionErrorTitle,
+                text: presentationData.strings.Stars_Transaction_Unsupported_Title,
+                actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]
+            ), nil)
         case let .localization(identifier):
             dismissInput()
             presentLanguageLinkPreview(context: context, identifier: identifier, present: { controller in
@@ -1079,12 +1087,16 @@ func openResolvedUrlImpl(
             if let navigationController = navigationController {
                 navigationController.pushViewController(controller, animated: true)
             }
-        case let .premiumMultiGift(reference):
+        case .premiumMultiGift, .collectible, .auction, .sendGift:
             dismissInput()
-            let controller = context.sharedContext.makePremiumGiftController(context: context, source: .deeplink(reference), completion: nil)
-            if let navigationController = navigationController {
-                navigationController.pushViewController(controller, animated: true)
-            }
+            progress?.set(.single(false))
+            present(textAlertController(
+                context: context,
+                updatedPresentationData: updatedPresentationData,
+                title: presentationData.strings.PeerInfo_PaneGifts,
+                text: presentationData.strings.Stars_Transaction_Unsupported_Title,
+                actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]
+            ), nil)
         case let .starsTopup(amount, purpose):
             dismissInput()
             if let starsContext = context.starsContext {
@@ -1129,7 +1141,15 @@ func openResolvedUrlImpl(
                 }
             }
         case .sendGrams:
-            break
+            dismissInput()
+            progress?.set(.single(false))
+            present(textAlertController(
+                context: context,
+                updatedPresentationData: updatedPresentationData,
+                title: nil,
+                text: presentationData.strings.Wallet_Unavailable,
+                actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]
+            ), nil)
         case .ton:
             dismissInput()
             if let tonContext = context.tonContext {
@@ -1139,8 +1159,6 @@ func openResolvedUrlImpl(
                     navigationController.pushViewController(controller, animated: true)
                 }
             }
-        case .joinVoiceChat:
-            break
         case .importStickers:
             dismissInput()
             if let navigationController = navigationController, let data = UIPasteboard.general.data(forPasteboardType: "org.telegram.third-party.stickerset"), let stickerPack = ImportStickerPack(data: data), !stickerPack.stickers.isEmpty {
@@ -1702,8 +1720,6 @@ func openResolvedUrlImpl(
                     present(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: presentationData.strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
                 }
             })
-        case .collectible, .auction:
-            return
         case let .messageLink(link):
             if let link {
                 if let navigationController = navigationController {
@@ -1731,8 +1747,67 @@ func openResolvedUrlImpl(
                     navigationController?.pushViewController(controller)
                 })
             }
-        case .giftCollection, .sendGift:
-            return
+        case let .giftCollection(peerId, id):
+            dismissInput()
+            let showUnavailable = {
+                present(textAlertController(
+                    context: context,
+                    updatedPresentationData: updatedPresentationData,
+                    title: presentationData.strings.PeerInfo_PaneGifts,
+                    text: presentationData.strings.Gift_View_UnavailableTitle,
+                    actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]
+                ), nil)
+            }
+            // Collections use Int32 IDs; 0 and -1 are reserved for the All and Create tabs.
+            guard let collectionId = Int32(exactly: id), collectionId != 0, collectionId != -1,
+                  let collectionNavigationController = navigationController ?? (context.sharedContext.mainWindow?.viewController as? NavigationController),
+                  let collectionOrigin = collectionNavigationController.topViewController else {
+                progress?.set(.single(false))
+                showUnavailable()
+                return
+            }
+            let originTab = (collectionOrigin as? TabBarController)?.currentController
+            progress?.set(.single(true))
+            Task { @MainActor [weak collectionNavigationController, weak collectionOrigin, weak originTab] in
+                defer {
+                    progress?.set(.single(false))
+                }
+                let peer = await context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)).get()
+                guard let origin = collectionOrigin, collectionNavigationController?.topViewController === origin, (origin as? TabBarController)?.currentController === originTab else {
+                    return
+                }
+                guard let peer else {
+                    showUnavailable()
+                    return
+                }
+                switch peer {
+                case let .user(user) where !user.isDeleted && user.botInfo == nil && !user.flags.contains(.isSupport):
+                    break
+                case let .channel(channel) where !channel.isMonoForum:
+                    guard case .broadcast = channel.info else {
+                        showUnavailable()
+                        return
+                    }
+                default:
+                    showUnavailable()
+                    return
+                }
+                let available = await (isStarGiftCollectionAvailable(account: context.account, peerId: peer.id, collectionId: collectionId)
+                |> timeout(8.0, queue: .mainQueue(), alternate: .single(false))).get()
+                guard let collectionNavigationController, collectionNavigationController.topViewController === origin, (origin as? TabBarController)?.currentController === originTab else {
+                    return
+                }
+                guard available else {
+                    showUnavailable()
+                    return
+                }
+                context.sharedContext.pushPeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: .giftCollection(id: Int64(collectionId)), push: { [weak collectionNavigationController, weak origin, weak originTab] controller in
+                    guard let collectionNavigationController, let origin, collectionNavigationController.topViewController === origin, (origin as? TabBarController)?.currentController === originTab else {
+                        return
+                    }
+                    collectionNavigationController.pushViewController(controller)
+                })
+            }
         case let .unknownDeepLink(path):
             let _ = (context.engine.resolve.getDeepLinkInfo(path: path)
             |> deliverOnMainQueue).start(next: { result in

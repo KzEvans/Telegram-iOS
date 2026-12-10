@@ -1136,6 +1136,7 @@ public func peerInfoScreenData(
     sharedMediaFromForumTopic: (EnginePeer.Id, Int64)?,
     privacySettings: Signal<AccountPrivacySettings?, NoError>,
     forceHasGifts: Bool,
+    opensGiftCollection: Bool,
     switchToUpgradableGifts: Bool,
     hidesSavedMessagesChats: Bool,
     /// true: tabs wait for a story list never cached (today's screen); false: it reads as no stories (v2).
@@ -1653,6 +1654,12 @@ public func peerInfoScreenData(
                     availablePanes = nil
                 }
                 
+                if opensGiftCollection, profileGiftsContext != nil, availablePanes?.contains(.gifts) != true {
+                    var panes = availablePanes ?? []
+                    panes.insert(.gifts, at: panes.first == .stories ? 1 : 0)
+                    availablePanes = panes
+                }
+
                 if var currentAvailablePanes = availablePanes, let cachedData = peerView.cachedData as? CachedUserData, let mainProfileTab = cachedData.mainProfileTab {
                     let mainTabKey = PeerInfoPaneKey(tab: mainProfileTab)
                     if currentAvailablePanes.contains(mainTabKey) && currentAvailablePanes.first != mainTabKey {
@@ -1966,6 +1973,12 @@ public func peerInfoScreenData(
                     availablePanes = nil
                 }
                 
+                if opensGiftCollection, availablePanes?.contains(.gifts) != true {
+                    var panes = availablePanes ?? []
+                    panes.insert(.gifts, at: panes.first == .stories ? 1 : 0)
+                    availablePanes = panes
+                }
+
                 if var currentAvailablePanes = availablePanes, let cachedData = peerView.cachedData as? CachedChannelData, let mainProfileTab = cachedData.mainProfileTab {
                     let mainTabKey = PeerInfoPaneKey(tab: mainProfileTab)
                     if currentAvailablePanes.contains(mainTabKey) && currentAvailablePanes.first != mainTabKey {
@@ -2692,7 +2705,7 @@ public func peerInfoUserHeaderHasMore(_ user: TelegramUser, isSecretChat: Bool, 
     return !(isSecretChat && !isContact) && !user.flags.contains(.isSupport)
 }
 
-public func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: EngineCachedPeerData?, isOpenedFromChat: Bool, isExpanded: Bool, videoCallsEnabled: Bool, isSecretChat: Bool, isContact: Bool, threadInfo: EngineMessageHistoryThread.Info?) -> [PeerInfoHeaderButtonKey] {
+public func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: EngineCachedPeerData?, isOpenedFromChat: Bool, isExpanded: Bool, telegramCallsAvailable: Bool, videoCallsEnabled: Bool, isSecretChat: Bool, isContact: Bool, threadInfo: EngineMessageHistoryThread.Info?) -> [PeerInfoHeaderButtonKey] {
     var result: [PeerInfoHeaderButtonKey] = []
     if case let .user(user) = peer {
         if !isOpenedFromChat {
@@ -2700,7 +2713,7 @@ public func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: EngineCachedPee
         }
         var callsAvailable = false
         var videoCallsAvailable = false
-        if !user.isDeleted, user.botInfo == nil, !user.flags.contains(.isSupport) {
+        if telegramCallsAvailable, !user.isDeleted, user.botInfo == nil, !user.flags.contains(.isSupport) {
             if let cachedUserData = cachedData as? CachedUserData {
                 callsAvailable = cachedUserData.voiceCallsAvailable
                 videoCallsAvailable = cachedUserData.videoCallsAvailable
@@ -2759,7 +2772,7 @@ public func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: EngineCachedPee
                 canViewStats = false
             }
             
-            if hasVoiceChat || canStartVoiceChat {
+            if telegramCallsAvailable && (hasVoiceChat || canStartVoiceChat) {
                 result.append(.voiceChat)
             }
             if case let .broadcast(info) = channel.info, info.flags.contains(.hasMonoforum), !channel.hasPermission(.manageDirect) {
@@ -2818,7 +2831,7 @@ public func peerInfoHeaderButtons(peer: EnginePeer?, cachedData: EngineCachedPee
             canStartVoiceChat = false
         }
 
-        if hasVoiceChat || canStartVoiceChat {
+        if telegramCallsAvailable && (hasVoiceChat || canStartVoiceChat) {
             result.append(.voiceChat)
         }
         result.append(.mute)

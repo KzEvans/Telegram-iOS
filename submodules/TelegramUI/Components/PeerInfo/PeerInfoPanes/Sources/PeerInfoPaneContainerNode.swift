@@ -451,11 +451,7 @@ private final class PeerInfoPendingPane {
         switch key {
         case .gifts:
             var canManage = false
-            var canGift = true
             if let peer = data.peer {
-                if let cachedUserData = data.cachedData as? CachedUserData, cachedUserData.disallowedGifts == .All {
-                    canGift = false
-                }
                 if case let .channel(channel) = peer, case .broadcast = channel.info {
                     if channel.hasPermission(.sendSomething) {
                         canManage = true
@@ -464,7 +460,7 @@ private final class PeerInfoPendingPane {
             }
             // The gifts' owner, the peer `profileGiftsContext` is keyed by: on a secret chat's
             // profile that is the user, not the secret chat `peerId` names.
-            let giftPaneNode = PeerInfoGiftsPaneNode(context: context, peerId: data.peer?.id ?? peerId, chatControllerInteraction: chatControllerInteraction, profileGiftsCollections: data.profileGiftsCollectionsContext!, profileGifts: data.profileGiftsContext!, canManage: canManage, canGift: canGift, initialGiftCollectionId: initialGiftCollectionId)
+            let giftPaneNode = PeerInfoGiftsPaneNode(context: context, peerId: data.peer?.id ?? peerId, chatControllerInteraction: chatControllerInteraction, profileGiftsCollections: data.profileGiftsCollectionsContext!, profileGifts: data.profileGiftsContext!, canManage: canManage, initialGiftCollectionId: initialGiftCollectionId)
             giftPaneNode.openShareLink = openShareLink
             paneNode = giftPaneNode
         case .stories, .storyArchive, .botPreview:

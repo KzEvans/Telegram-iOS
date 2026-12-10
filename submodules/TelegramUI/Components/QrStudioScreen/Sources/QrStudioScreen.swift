@@ -1699,9 +1699,6 @@ final class QrStudioScreenComponent: Component {
                 giftsTab.loadMore = { [weak self] in
                     self?.giftsContext?.loadMore()
                 }
-                giftsTab.browse = { [weak self] in
-                    self?.openGiftShop()
-                }
                 self.giftsTab = giftsTab
                 self.sheetView.setContent(giftsTab, for: .gift)
                 self.sheetView.attachScrollView(giftsTab.scrollView)
@@ -1764,15 +1761,6 @@ final class QrStudioScreenComponent: Component {
             }
             self.emojiStripView.update(context: component.context, emoji: items, isDark: !self.look.backdrop.isLight, glassTint: QrStudioGlass.tint(self.look.backdrop), size: size, transition: stripTransition)
             self.updateEmojiStripVisibility()
-        }
-
-        private func openGiftShop() {
-            guard let component = self.component, let controller = self.environment?.controller() else {
-                return
-            }
-            let context = component.context
-            let giftsController = context.sharedContext.makeGiftCollectiblesController(context: context, peerId: context.account.peerId)
-            controller.push(giftsController)
         }
 
         /// VoiceOver's escape closes the open style sheet, as a tap beside it does (with the keyboard up, it ends

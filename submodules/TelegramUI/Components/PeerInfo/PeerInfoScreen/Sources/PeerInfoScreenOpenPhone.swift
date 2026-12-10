@@ -40,22 +40,13 @@ extension PeerInfoScreenNode {
             return
         }
         
-        let _ = (combineLatest(
-            getUserPeer(engine: self.context.engine, peerId: self.peerId),
-            getUserPeer(engine: self.context.engine, peerId: self.context.account.peerId)
-        ) |> deliverOnMainQueue).startStandalone(next: { [weak self] peer, accountPeer in
+        let _ = (getUserPeer(engine: self.context.engine, peerId: self.context.account.peerId)
+        |> deliverOnMainQueue).startStandalone(next: { [weak self] accountPeer in
             guard let strongSelf = self else {
                 return
             }
             let presentationData = strongSelf.presentationData
                         
-            let telegramCallAction: (Bool) -> Void = { [weak self] isVideo in
-                guard let strongSelf = self else {
-                    return
-                }
-                strongSelf.requestCall(isVideo: isVideo)
-            }
-            
             let phoneCallAction = { [weak self] in
                 guard let strongSelf = self else {
                     return
@@ -81,7 +72,7 @@ extension PeerInfoScreenNode {
                 }
             }
             
-            var isAnonymousNumber = false
+            let isAnonymousNumber = formattedPhoneNumber.hasPrefix("+888")
             var items: [ContextMenuItem] = []
             
             if strongSelf.isMyProfile {
@@ -95,57 +86,18 @@ extension PeerInfoScreenNode {
                 })))
             }
             
-            if case let .user(peer) = peer, let peerPhoneNumber = peer.phone, formattedPhoneNumber == formatPhoneNumber(context: strongSelf.context, number: peerPhoneNumber) {
-                if !strongSelf.isMyProfile {
-                    items.append(.action(ContextMenuActionItem(text: presentationData.strings.UserInfo_TelegramCall, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Call"), color: theme.contextMenu.primaryColor) }, action: { c, _ in
-                        c?.dismiss {
-                            telegramCallAction(false)
-                        }
-                    })))
-                    items.append(.action(ContextMenuActionItem(text: presentationData.strings.UserInfo_TelegramVideoCall, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/VideoCall"), color: theme.contextMenu.primaryColor) }, action: { c, _ in
-                        c?.dismiss {
-                            telegramCallAction(true)
-                        }
-                    })))
-                }
-                if !formattedPhoneNumber.hasPrefix("+888") {
-                    if !strongSelf.isMyProfile {
-                        items.append(.action(ContextMenuActionItem(text: presentationData.strings.UserInfo_PhoneCall, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/PhoneCall"), color: theme.contextMenu.primaryColor) }, action: { c, _ in
-                            c?.dismiss {
-                                phoneCallAction()
-                            }
-                        })))
-                    }
-                } else {
-                    isAnonymousNumber = true
-                }
-                items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.MyProfile_PhoneActionCopy, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor) }, action: { c, _ in
+            if !isAnonymousNumber && !strongSelf.isMyProfile {
+                items.append(.action(ContextMenuActionItem(text: presentationData.strings.UserInfo_PhoneCall, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/PhoneCall"), color: theme.contextMenu.primaryColor) }, action: { c, _ in
                     c?.dismiss {
-                        copyAction()
+                        phoneCallAction()
                     }
                 })))
-            } else {
-                if !formattedPhoneNumber.hasPrefix("+888") {
-                    if !strongSelf.isMyProfile {
-                        items.append(
-                            .action(ContextMenuActionItem(text: presentationData.strings.UserInfo_PhoneCall, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/PhoneCall"), color: theme.contextMenu.primaryColor) }, action: { c, _ in
-                                c?.dismiss {
-                                    phoneCallAction()
-                                }
-                            }))
-                        )
-                    }
-                } else {
-                    isAnonymousNumber = true
-                }
-                items.append(
-                    .action(ContextMenuActionItem(text: strongSelf.presentationData.strings.MyProfile_PhoneActionCopy, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor) }, action: { c, _ in
-                        c?.dismiss {
-                            copyAction()
-                        }
-                    }))
-                )
             }
+            items.append(.action(ContextMenuActionItem(text: presentationData.strings.MyProfile_PhoneActionCopy, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor) }, action: { c, _ in
+                c?.dismiss {
+                    copyAction()
+                }
+            })))
             var actions = ContextController.Items(content: .list(items))
             if isAnonymousNumber && !accountIsFromUS {
                 let collectibleInfo = Promise<CollectibleItemInfoScreenInitialData?>()

@@ -2657,7 +2657,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     
     private func unavailableGiftScreen(context: AccountContext) -> ViewController {
         let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
-        return textAlertController(context: context, title: nil, text: strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})])
+        return textAlertController(context: context, title: strings.PeerInfo_PaneGifts, text: strings.Stars_Transaction_Unsupported_Title, actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})])
     }
 
     public func makeStarsGiftController(context: AccountContext, birthdays: [EnginePeer.Id: TelegramBirthday]?, completion: @escaping (([EnginePeer.Id]) -> Void)) -> ViewController {
@@ -3849,6 +3849,8 @@ private func peerInfoControllerImpl(context: AccountContext, updatedPresentation
             switchToRecommendedChannels = true
         case .gifts:
             switchToGiftsTarget = .generic
+        case let .giftCollection(id):
+            switchToGiftsTarget = .collection(id)
         case .upgradableGifts:
             switchToGiftsTarget = .upgradable
         case .groupsInCommon:

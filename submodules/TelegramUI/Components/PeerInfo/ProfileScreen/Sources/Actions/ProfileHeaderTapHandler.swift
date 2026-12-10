@@ -7,6 +7,7 @@ import AccountContext
 import PremiumUI
 import ProfileLevelInfoScreen
 import ProfileModel
+import PresentationDataUtils
 
 /// The header's taps (report I §6): the level badge's sheet, the name badge's Premium intro (an emoji status's with its
 /// pack) and a collectible status's gift. Ported from today's header actions, `displayPremiumIntro` and
@@ -32,6 +33,16 @@ final class ProfileHeaderTapHandler: ProfileActionHandler {
                 sourceView = view
             }
             self.openPremiumIntro(emojiStatusFileId: emojiStatusFileId, overPhoto: overPhoto, sourceView: sourceView)
+        case .openUniqueGift:
+            let environment = self.environment
+            let strings = environment.presentationData.strings
+            environment.present(textAlertController(
+                context: environment.context,
+                updatedPresentationData: environment.updatedPresentationData,
+                title: strings.PeerInfo_PaneGifts,
+                text: strings.Gift_View_UnavailableTitle,
+                actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})]
+            ))
         default:
             return false
         }

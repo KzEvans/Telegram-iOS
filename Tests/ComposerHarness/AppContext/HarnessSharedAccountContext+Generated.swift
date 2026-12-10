@@ -25,7 +25,6 @@ import AnimationCache
 import MultiAnimationRenderer
 import Photos
 import TextFormat
-import WalletContext
 import Postbox
 import AccountContext
 
@@ -515,72 +514,6 @@ extension HarnessSharedAccountContext {
     }
     public func makeStarsIntroScreen(context: AccountContext) -> ViewController {
         fatalError("harness: SharedAccountContext.makeStarsIntroScreen is not provided")
-    }
-    public func makeWalletScreen(context: AccountContext, opensCollectibles: Bool) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletScreen is not provided")
-    }
-    public func makeWalletReceiveScreen(context: AccountContext, address: String) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletReceiveScreen is not provided")
-    }
-    public func makeWalletReceiveScreen(context: AccountContext, address: String, isOwnWallet: Bool) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletReceiveScreen is not provided")
-    }
-    public func makeWalletReceiveScreen(context: AccountContext, address: String, appeared: @escaping () -> Void) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletReceiveScreen is not provided")
-    }
-    public func makeWalletImportScreen(context: AccountContext, mode: WalletImportScreenMode, completion: (() -> Void)?) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletImportScreen is not provided")
-    }
-    public func makeWalletSettingsScreen(context: AccountContext) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletSettingsScreen is not provided")
-    }
-    public func makeWalletAppsScreen(context: AccountContext) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletAppsScreen is not provided")
-    }
-    public func makeWalletWordsScreen(context: AccountContext, words: [String], verify: Bool, dismissOnBackgroundOrLock: Bool, completion: (() -> Void)?) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletWordsScreen is not provided")
-    }
-    public func makeWalletWordsScreen(context: AccountContext, words: [String], mode: WalletWordsScreenMode, completion: (() -> Void)?) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletWordsScreen is not provided")
-    }
-    public func makeWalletInfoScreen(context: AccountContext, mode: WalletInfoScreenMode, completion: (() -> Void)?) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletInfoScreen is not provided")
-    }
-    public func makeWalletInfoScreen(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>), mode: WalletInfoScreenMode, completion: (() -> Void)?) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletInfoScreen is not provided")
-    }
-    public func makeWalletConnectScreen(context: AccountContext, walletContext: WalletContext, request: WalletContext.TonConnectRequest, cancelled: @escaping () -> Void, connect: @escaping (@escaping (Result<Void, WalletContext.WalletError>) -> Void) -> Void) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletConnectScreen is not provided")
-    }
-    public func makeWalletTransferScreen(context: AccountContext, walletContext: WalletContext, request: WalletContext.TonConnectOperationRequest, requester: EnginePeer?, ignoresTouchesFor: Double, cancelled: @escaping () -> Void, confirm: @escaping (@escaping (Result<Void, WalletContext.WalletError>) -> Void) -> Void) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletTransferScreen is not provided")
-    }
-    public func makeWalletTransactionScreen(context: AccountContext, transaction: WalletContext.Transaction, fromChat: Bool, decryptCommentOnOpen: Bool) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletTransactionScreen is not provided")
-    }
-    public func makeWalletTransactionScreen(context: AccountContext, walletContext: WalletContext, transaction: WalletContext.Transaction, fromChat: Bool, decryptCommentOnOpen: Bool) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletTransactionScreen is not provided")
-    }
-    public func makeWalletTransactionScreen(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>), walletContext: WalletContext, transaction: WalletContext.Transaction, fromChat: Bool, decryptCommentOnOpen: Bool) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletTransactionScreen is not provided")
-    }
-    public func makeWalletTransactionPreviewScreen(context: AccountContext, walletContext: WalletContext, preparedTransfer: WalletContext.PreparedTransfer, dismissSendScreen: @escaping () -> Void) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletTransactionPreviewScreen is not provided")
-    }
-    public func makeWalletTransactionPreviewScreen(context: AccountContext, walletContext: WalletContext, address: String, amount: Int64, sendAll: Bool, comment: String?, initialFee: Int64?, dismissSendScreen: @escaping () -> Void) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletTransactionPreviewScreen is not provided")
-    }
-    public func makeWalletTransactionPreviewScreen(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>), walletContext: WalletContext, address: String, amount: Int64, sendAll: Bool, comment: String?, initialFee: Int64?, dismissSendScreen: @escaping () -> Void) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletTransactionPreviewScreen is not provided")
-    }
-    public func makeWalletTransactionPreviewScreen(context: AccountContext, walletContext: WalletContext, address: String, recipientPeer: EnginePeer?, collectible: WalletContext.Collectible, comment: String?, dismissSendScreen: @escaping () -> Void) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletTransactionPreviewScreen is not provided")
-    }
-    public func makeWalletCollectibleScreen(context: AccountContext, walletContext: WalletContext, collectible: WalletContext.Collectible, stickerHost: WalletCollectibleStickerHost?, collectibleSent: @escaping (String) -> Void, giftUpdated: @escaping (StarGift.UniqueGift) -> Void) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeWalletCollectibleScreen is not provided")
-    }
-    public func authorizeWalletAccess(context: AccountContext, completion: @escaping (Bool) -> Void) {
-        fatalError("harness: SharedAccountContext.authorizeWalletAccess is not provided")
     }
     public func makeGiftViewScreen(context: AccountContext, message: EngineMessage, shareStory: ((StarGift.UniqueGift) -> Void)?) -> ViewController {
         fatalError("harness: SharedAccountContext.makeGiftViewScreen is not provided")

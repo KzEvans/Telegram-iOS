@@ -33,7 +33,6 @@ import EmojiActionIconComponent
 import WallpaperResources
 import EdgeEffect
 import TextFormat
-import TelegramStringFormatting
 
 private let giftListTag = GenericComponentViewTag()
 private let addIconsTag = GenericComponentViewTag()
@@ -53,11 +52,9 @@ final class UserAppearanceScreenComponent: Component {
     
     public final class TransitionHint {
         public let animateTabChange: Bool
-        public let forceGiftsUpdate: Bool
-        
-        public init(animateTabChange: Bool = false, forceGiftsUpdate: Bool = false) {
+
+        public init(animateTabChange: Bool = false) {
             self.animateTabChange = animateTabChange
-            self.forceGiftsUpdate = forceGiftsUpdate
         }
     }
     
@@ -76,16 +73,13 @@ final class UserAppearanceScreenComponent: Component {
     private final class ContentsData {
         let peer: EnginePeer?
         let gifts: [StarGift.UniqueGift]
-        let starGifts: [StarGift]
         
         init(
             peer: EnginePeer?,
-            gifts: [StarGift.UniqueGift],
-            starGifts: [StarGift]
+            gifts: [StarGift.UniqueGift]
         ) {
             self.peer = peer
             self.gifts = gifts
-            self.starGifts = starGifts
         }
         
         static func get(context: AccountContext) -> Signal<ContentsData, NoError> {
@@ -93,10 +87,9 @@ final class UserAppearanceScreenComponent: Component {
                 context.engine.data.subscribe(
                     TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId)
                 ),
-                context.account.postbox.itemCollectionsView(orderedItemListCollectionIds: [Namespaces.OrderedItemList.CloudUniqueStarGifts], namespaces: [Namespaces.ItemCollection.CloudDice], aroundIndex: nil, count: 10000000),
-                context.engine.payments.cachedStarGifts()
+                context.account.postbox.itemCollectionsView(orderedItemListCollectionIds: [Namespaces.OrderedItemList.CloudUniqueStarGifts], namespaces: [Namespaces.ItemCollection.CloudDice], aroundIndex: nil, count: 10000000)
             )
-            |> map { peer, view, starGifts -> ContentsData in
+            |> map { peer, view -> ContentsData in
                 var gifts: [StarGift.UniqueGift] = []
                 for orderedView in view.orderedItemListsViews {
                     if orderedView.collectionId == Namespaces.OrderedItemList.CloudUniqueStarGifts {
@@ -110,8 +103,7 @@ final class UserAppearanceScreenComponent: Component {
                 }
                 return ContentsData(
                     peer: peer,
-                    gifts: gifts,
-                    starGifts: starGifts ?? []
+                    gifts: gifts
                 )
             }
         }
@@ -216,11 +208,9 @@ final class UserAppearanceScreenComponent: Component {
         
         private var cachedIconFiles: [Int64: TelegramMediaFile] = [:]
         
-        private var selectedNameGift: StarGift.UniqueGift?
         private var updatedPeerNameColor: PeerColor?
         private var updatedPeerNameEmoji: Int64??
         
-        private var selectedProfileGift: StarGift.UniqueGift?
         private var updatedPeerProfileColor: PeerNameColor??
         private var updatedPeerProfileEmoji: Int64??
         private var updatedPeerStatus: PeerEmojiStatus??
@@ -245,9 +235,6 @@ final class UserAppearanceScreenComponent: Component {
         private weak var emojiStatusSelectionController: ViewController?
         
         private var cachedChevronImage: (UIImage, PresentationTheme)?
-        private var cachedStarImage: (UIImage, PresentationTheme)?
-        private var cachedSubtitleStarImage: (UIImage, PresentationTheme)?
-        private var cachedTonImage: (UIImage, PresentationTheme)?
         
         override init(frame: CGRect) {
             self.scrollView = ScrollView()
@@ -335,27 +322,10 @@ final class UserAppearanceScreenComponent: Component {
             return true
         }
         
-        private func prepareForSectionSwitch(to updatedSection: Section) {
-            if (updatedSection == .name && self.selectedProfileGift != nil) || (updatedSection == .profile && self.selectedNameGift != nil) {
-                switch updatedSection {
-                case .profile:
-                    self.selectedNameGift = nil
-                    self.updatedPeerNameColor = nil
-                    self.updatedPeerNameEmoji = nil
-                case .name:
-                    self.selectedProfileGift = nil
-                    self.updatedPeerProfileColor = nil
-                    self.updatedPeerProfileEmoji = nil
-                    self.updatedPeerStatus = nil
-                }
-            }
-        }
-
         func switchToSection(_ updatedSection: Section, transition: ComponentTransition = .easeInOut(duration: 0.3)) {
             if self.currentSection == updatedSection {
                 return
             }
-            self.prepareForSectionSwitch(to: updatedSection)
             self.currentSection = updatedSection
             self.state?.updated(transition: transition.withUserData(TransitionHint(animateTabChange: true)))
         }
@@ -410,9 +380,7 @@ final class UserAppearanceScreenComponent: Component {
                     
                     let bottomContentOffset = max(0.0, self.scrollView.contentSize.height - self.scrollView.contentOffset.y - self.scrollView.frame.height)
                     if bottomContentOffset < 320.0 {
-                        if !giftListView.loadMore() {
-                            self.starGiftsContext?.loadMore()
-                        }
+                        self.starGiftsContext?.loadMore()
                     }
                 }
             }
@@ -528,10 +496,6 @@ final class UserAppearanceScreenComponent: Component {
                     }
                 )
                 environment.controller()?.present(toastController, in: .current)
-                return
-            }
-            
-            if self.selectedProfileGift != nil || self.selectedNameGift != nil {
                 return
             }
             
@@ -710,7 +674,6 @@ final class UserAppearanceScreenComponent: Component {
                         if case .collectible = resolvedState.nameColor {
                             self.updatedPeerNameColor = .preset(.blue)
                         }
-                        self.selectedNameGift = nil
                         if let result {
                             self.updatedPeerNameEmoji = result.fileId.id
                         } else {
@@ -840,10 +803,8 @@ final class UserAppearanceScreenComponent: Component {
             let theme = environment.theme
             
             var animateTabChange = false
-            var forceGiftsUpdate = false
             if let hint = transition.userData(TransitionHint.self) {
                 animateTabChange = hint.animateTabChange
-                forceGiftsUpdate = hint.forceGiftsUpdate
             }
             
             let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
@@ -1080,12 +1041,6 @@ final class UserAppearanceScreenComponent: Component {
                                 guard let self else {
                                     return
                                 }
-                                if self.selectedProfileGift != nil {
-                                    self.selectedProfileGift = nil
-                                    self.updatedPeerProfileColor = nil
-                                    self.updatedPeerProfileEmoji = nil
-                                    self.updatedPeerStatus = nil
-                                }
                                 if let controller = self.environment?.controller() as? UserAppearanceScreen {
                                     controller.switchToSection(.name)
                                 } else {
@@ -1105,7 +1060,6 @@ final class UserAppearanceScreenComponent: Component {
                                         guard let self, let value, let resolvedState = self.resolveState() else {
                                             return
                                         }
-                                        self.selectedProfileGift = nil
                                         self.updatedPeerProfileColor = value
                                         if case .starGift = resolvedState.emojiStatus?.content {
                                             self.updatedPeerStatus = .some(nil)
@@ -1182,7 +1136,6 @@ final class UserAppearanceScreenComponent: Component {
                                     guard let self, let resolvedState = self.resolveState() else {
                                         return
                                     }
-                                    self.selectedProfileGift = nil
                                     self.updatedPeerProfileColor = .some(nil)
                                     self.updatedPeerProfileEmoji = .some(nil)
                                     if case .starGift = resolvedState.emojiStatus?.content {
@@ -1224,9 +1177,8 @@ final class UserAppearanceScreenComponent: Component {
                     selectedGiftId = id
                 }
                 
-                let listTransition = transition.withUserData(ListSectionComponent.TransitionHint(forceUpdate: forceGiftsUpdate))
                 let giftsSectionSize = self.profileGiftsSection.update(
-                    transition: listTransition,
+                    transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
                         style: .glass,
@@ -1247,7 +1199,6 @@ final class UserAppearanceScreenComponent: Component {
                                     strings: environment.strings,
                                     subject: .profile,
                                     gifts: contentsData.gifts,
-                                    starGifts: contentsData.starGifts,
                                     selectedId: selectedGiftId,
                                     selectionUpdated: { [weak self] gift in
                                         guard let self else {
@@ -1277,38 +1228,19 @@ final class UserAppearanceScreenComponent: Component {
                                             }
                                         }
                                         if let fileId, let patternFileId, let innerColor, let outerColor, let patternColor, let textColor {
-                                            if let resellAmounts = gift.resellAmounts, !resellAmounts.isEmpty {
-                                                self.selectedProfileGift = gift
-                                            } else {
-                                                self.selectedProfileGift = nil
-                                            }
                                             self.updatedPeerProfileColor = .some(nil)
                                             self.updatedPeerProfileEmoji = .some(nil)
                                             self.updatedPeerStatus = .some(PeerEmojiStatus(content: .starGift(id: gift.id, fileId: fileId, title: gift.title, slug: gift.slug, patternFileId: patternFileId, innerColor: innerColor, outerColor: outerColor, patternColor: patternColor, textColor: textColor), expirationDate: nil))
                                             self.state?.updated(transition: .spring(duration: 0.4))
                                         }
                                     },
-                                    onTabChange: { [weak self] in
-                                        guard let self else {
-                                            return
-                                        }
-                                        if let sectionView = self.profileGiftsSection.view {
-                                            self.scrollView.setContentOffset(CGPoint(x: 0.0, y: sectionView.frame.minY - 240.0), animated: true)
-                                        }
-                                    },
-                                    tag: giftListTag,
-                                    updated: { [weak self] transition in
-                                        if let self, !self.isUpdating {
-                                            self.state?.updated(transition: transition.withUserData(TransitionHint(forceGiftsUpdate: true)))
-                                        }
-                                    }
+                                    tag: giftListTag
                                 )
                             )),
                         ],
                         displaySeparators: false
                     )),
                     environment: {},
-                    forceUpdate: forceGiftsUpdate,
                     containerSize: CGSize(width: availableSize.width - sideInset - rightSideInset, height: .greatestFiniteMagnitude)
                 )
                 let giftsSectionFrame = CGRect(origin: CGPoint(x: sideInset, y: contentHeight), size: giftsSectionSize)
@@ -1446,7 +1378,6 @@ final class UserAppearanceScreenComponent: Component {
                                             self.updatedPeerNameEmoji = .some(nil)
                                         }
                                         self.updatedPeerNameColor = .preset(value)
-                                        self.selectedNameGift = nil
                                         self.state?.updated(transition: .spring(duration: 0.4))
                                     },
                                     sectionId: 0,
@@ -1495,16 +1426,8 @@ final class UserAppearanceScreenComponent: Component {
                     selectedGiftId = collectibleColor.collectibleId
                 }
                 
-                var peerColorStarGifts: [StarGift] = []
-                for gift in contentsData.starGifts {
-                    if case let .generic(genericGift) = gift, genericGift.flags.contains(.peerColorAvailable), let resale = genericGift.availability?.resale, resale > 0 {
-                        peerColorStarGifts.append(gift)
-                    }
-                }
-                
-                let listTransition = transition.withUserData(ListSectionComponent.TransitionHint(forceUpdate: forceGiftsUpdate))
                 let giftsSectionSize = self.nameGiftsSection.update(
-                    transition: listTransition,
+                    transition: transition,
                     component: AnyComponent(ListSectionComponent(
                         theme: environment.theme,
                         style: .glass,
@@ -1525,42 +1448,22 @@ final class UserAppearanceScreenComponent: Component {
                                     strings: environment.strings,
                                     subject: .name,
                                     gifts: self.starGifts,
-                                    starGifts: peerColorStarGifts,
                                     selectedId: selectedGiftId,
                                     selectionUpdated: { [weak self] gift in
                                         guard let self, let peerColor = gift.peerColor else {
                                             return
                                         }
-                                        if let resellAmounts = gift.resellAmounts, !resellAmounts.isEmpty {
-                                            self.selectedNameGift = gift
-                                        } else {
-                                            self.selectedNameGift = nil
-                                        }
                                         self.updatedPeerNameColor = .collectible(peerColor)
                                         self.updatedPeerNameEmoji = peerColor.backgroundEmojiId
                                         self.state?.updated(transition: .spring(duration: 0.4))
                                     },
-                                    onTabChange: { [weak self] in
-                                        guard let self else {
-                                            return
-                                        }
-                                        if let sectionView = self.nameGiftsSection.view {
-                                            self.scrollView.setContentOffset(CGPoint(x: 0.0, y: sectionView.frame.minY - 240.0), animated: true)
-                                        }
-                                    },
-                                    tag: giftListTag,
-                                    updated: { [weak self] transition in
-                                        if let self, !self.isUpdating {
-                                            self.state?.updated(transition: transition.withUserData(TransitionHint(forceGiftsUpdate: true)))
-                                        }
-                                    }
+                                    tag: giftListTag
                                 )
                             )),
                         ],
                         displaySeparators: false
                     )),
                     environment: {},
-                    forceUpdate: forceGiftsUpdate,
                     containerSize: CGSize(width: availableSize.width - sideInset - rightSideInset, height: .greatestFiniteMagnitude)
                 )
                 let giftsSectionFrame = CGRect(origin: CGPoint(x: sideInset, y: contentHeight), size: giftsSectionSize)
@@ -1581,81 +1484,12 @@ final class UserAppearanceScreenComponent: Component {
             let buttonBandInsets = environment.sideInsets(forBandFrom: availableSize.height - bottomInset - environment.safeInsets.bottom - 52.0, to: availableSize.height, containerHeight: availableSize.height)
             let buttonSideInset: CGFloat = buttonBandInsets.left + 36.0
             let buttonRightSideInset: CGFloat = buttonBandInsets.right + 36.0
-            var buttonTitle = environment.strings.ProfileColorSetup_ApplyStyle
-            var buttonAttributedSubtitleString: NSMutableAttributedString?
-            
-            let selectedGift: StarGift.UniqueGift?
-            if let gift = self.selectedProfileGift {
-                selectedGift = gift
-            } else if let gift = self.selectedNameGift {
-                selectedGift = gift
-            } else {
-                selectedGift = nil
-            }
-            
-            if let gift = selectedGift, let resellAmounts = gift.resellAmounts, let starsAmount = resellAmounts.first(where: { $0.currency == .stars }) {
-                let resellAmount: CurrencyAmount
-                if gift.resellForTonOnly {
-                    resellAmount = resellAmounts.first(where: { $0.currency == .ton }) ?? starsAmount
-                } else {
-                    resellAmount = starsAmount
-                }
-                
-                if self.cachedStarImage == nil || self.cachedStarImage?.1 !== theme {
-                    self.cachedStarImage = (generateTintedImage(image: UIImage(bundleImageName: "Item List/PremiumIcon"), color: theme.list.itemCheckColors.foregroundColor)!, theme)
-                }
-                if self.cachedTonImage == nil || self.cachedTonImage?.1 !== theme {
-                    self.cachedTonImage = (generateTintedImage(image: UIImage(bundleImageName: "Ads/TonAbout"), color: theme.list.itemCheckColors.foregroundColor)!, theme)
-                }
-                if self.cachedSubtitleStarImage == nil || self.cachedSubtitleStarImage?.1 !== environment.theme {
-                    self.cachedSubtitleStarImage = (generateTintedImage(image: UIImage(bundleImageName: "Chat/Message/StarsCount"), color: .white)!, theme)
-                }
-                
-                var buyString = environment.strings.Gift_View_BuyFor
-                let currencySymbol: String
-                let currencyAmount: String
-                switch resellAmount.currency {
-                case .stars:
-                    currencySymbol = "#"
-                    currencyAmount = formatStarsAmountText(resellAmount.amount, dateTimeFormat: environment.dateTimeFormat)
-                case .ton:
-                    currencySymbol = "$"
-                    currencyAmount = formatTonAmountText(resellAmount.amount.value, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: nil)
-                    
-                    buttonAttributedSubtitleString = NSMutableAttributedString(string: environment.strings.Gift_View_EqualsTo(" # \(formatStarsAmountText(starsAmount.amount, dateTimeFormat: environment.dateTimeFormat))").string, font: Font.medium(11.0), textColor: theme.list.itemCheckColors.foregroundColor.withAlphaComponent(0.7), paragraphAlignment: .center)
-                    
-                }
-                buyString += "  \(currencySymbol) \(currencyAmount)"
-                buttonTitle = buyString
-            }
-            
-            let buttonAttributedString = NSMutableAttributedString(string: buttonTitle, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
-            if let range = buttonAttributedString.string.range(of: "#"), let starImage = self.cachedStarImage?.0 {
-                buttonAttributedString.addAttribute(.attachment, value: starImage, range: NSRange(range, in: buttonAttributedString.string))
-                buttonAttributedString.addAttribute(.foregroundColor, value: theme.list.itemCheckColors.foregroundColor, range: NSRange(range, in: buttonAttributedString.string))
-                buttonAttributedString.addAttribute(.baselineOffset, value: 1.5, range: NSRange(range, in: buttonAttributedString.string))
-                buttonAttributedString.addAttribute(.kern, value: 2.0, range: NSRange(range, in: buttonAttributedString.string))
-            }
-            if let range = buttonAttributedString.string.range(of: "$"), let tonImage = self.cachedTonImage?.0 {
-                buttonAttributedString.addAttribute(.attachment, value: tonImage, range: NSRange(range, in: buttonAttributedString.string))
-                buttonAttributedString.addAttribute(.foregroundColor, value: theme.list.itemCheckColors.foregroundColor, range: NSRange(range, in: buttonAttributedString.string))
-                buttonAttributedString.addAttribute(.baselineOffset, value: 1.5, range: NSRange(range, in: buttonAttributedString.string))
-                buttonAttributedString.addAttribute(.kern, value: 2.0, range: NSRange(range, in: buttonAttributedString.string))
-            }
-            if let buttonAttributedSubtitleString, let range = buttonAttributedSubtitleString.string.range(of: "#"), let starImage = self.cachedSubtitleStarImage?.0 {
-                buttonAttributedSubtitleString.addAttribute(.attachment, value: starImage, range: NSRange(range, in: buttonAttributedSubtitleString.string))
-                buttonAttributedSubtitleString.addAttribute(.foregroundColor, value: theme.list.itemCheckColors.foregroundColor.withAlphaComponent(0.7), range: NSRange(range, in: buttonAttributedSubtitleString.string))
-                buttonAttributedSubtitleString.addAttribute(.baselineOffset, value: 1.5, range: NSRange(range, in: buttonAttributedSubtitleString.string))
-                buttonAttributedSubtitleString.addAttribute(.kern, value: 2.0, range: NSRange(range, in: buttonAttributedSubtitleString.string))
-            }
-            
-            var buttonContents: [AnyComponentWithIdentity<Empty>] = [
+            let buttonTitle = environment.strings.ProfileColorSetup_ApplyStyle
+            let buttonAttributedString = NSAttributedString(string: buttonTitle, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
+            let buttonContents: [AnyComponentWithIdentity<Empty>] = [
                 AnyComponentWithIdentity(id: AnyHashable(buttonTitle), component: AnyComponent(MultilineTextComponent(text: .plain(buttonAttributedString))))
             ]
-            if let buttonAttributedSubtitleString {
-                buttonContents.append(AnyComponentWithIdentity(id: AnyHashable(1), component: AnyComponent(MultilineTextComponent(text: .plain(buttonAttributedSubtitleString)))))
-            }
-            
+
             let buttonSize = self.actionButton.update(
                 transition: transition,
                 component: AnyComponent(ButtonComponent(

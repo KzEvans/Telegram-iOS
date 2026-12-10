@@ -140,6 +140,15 @@ private func _internal_getStarGiftCollections(postbox: Postbox, network: Network
     }
 }
 
+public func isStarGiftCollectionAvailable(account: Account, peerId: EnginePeer.Id, collectionId: Int32) -> Signal<Bool, NoError> {
+    // The first emission is an optional cached snapshot; the final emission is the checked result.
+    return _internal_getStarGiftCollections(postbox: account.postbox, network: account.network, peerId: peerId)
+    |> map { collections in
+        return collections?.contains(where: { $0.id == collectionId }) ?? false
+    }
+    |> takeLast
+}
+
 private func _internal_createStarGiftCollection(account: Account, peerId: EnginePeer.Id, title: String, starGifts: [ProfileGiftsContext.State.StarGift]) -> Signal<StarGiftCollection?, NoError> {
     return account.postbox.transaction { transaction -> (Api.InputPeer, [Api.InputSavedStarGift])? in
         guard let inputPeer = transaction.getPeer(peerId).flatMap(apiInputPeer) else {

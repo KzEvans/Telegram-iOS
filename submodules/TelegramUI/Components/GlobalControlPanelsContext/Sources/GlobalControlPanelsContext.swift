@@ -338,7 +338,6 @@ public final class GlobalControlPanelsContext {
                 
                 let suggestedChatListNoticeSignal: Signal<ChatListNotice?, NoError> = combineLatest(
                     context.engine.notices.getServerProvidedSuggestions(),
-                    context.engine.notices.getServerDismissedSuggestions(),
                     needsPasswordSetup,
                     newSessionReviews(postbox: context.account.postbox),
                     newBotConnectionReviews(postbox: context.account.postbox),
@@ -346,11 +345,10 @@ public final class GlobalControlPanelsContext {
                         TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId),
                         TelegramEngine.EngineData.Item.Peer.Birthday(id: context.account.peerId)
                     ),
-                    context.account.stateManager.contactBirthdays,
                     starsSubscriptionsContextPromise.get(),
                     accountFreezeConfiguration
                 )
-                |> mapToSignal { suggestions, dismissedSuggestions, needsPasswordSetup, newSessionReviews, newBotConnectionReviews, data, birthdays, starsSubscriptionsContext, accountFreezeConfiguration -> Signal<ChatListNotice?, NoError> in
+                |> mapToSignal { suggestions, needsPasswordSetup, newSessionReviews, newBotConnectionReviews, data, starsSubscriptionsContext, accountFreezeConfiguration -> Signal<ChatListNotice?, NoError> in
                     let (accountPeer, birthday) = data
                     
                     if let newSessionReview = newSessionReviews.first {
@@ -370,22 +368,6 @@ public final class GlobalControlPanelsContext {
                     }
                     if suggestions.contains(.setupPassword), needsPasswordSetup == true {
                         return .single(.setupPassword)
-                    }
-                    
-                    let currentDate = Date()
-                    let currentTimeZone = TimeZone.current
-                    var todayBirthdayPeerIds: [EnginePeer.Id] = []
-                    for (peerId, birthday) in birthdays {
-                        if relativeDateForBirthday(birthday, relativeTo: currentDate, timeZone: currentTimeZone) == .today {
-                            todayBirthdayPeerIds.append(peerId)
-                        }
-                    }
-                    todayBirthdayPeerIds.sort { lhs, rhs in
-                        return lhs < rhs
-                    }
-                    
-                    if dismissedSuggestions.contains(ServerProvidedSuggestion.todayBirthdays.id) {
-                        todayBirthdayPeerIds = []
                     }
                     
                     if let _ = accountFreezeConfiguration.freezeUntilDate {
@@ -411,8 +393,6 @@ public final class GlobalControlPanelsContext {
                         return .single(.setupPhoto(accountPeer))
                     } else if suggestions.contains(.gracePremium) {
                         return .single(.premiumGrace)
-                    } else if suggestions.contains(.xmasPremiumGift) {
-                        return .single(.xmasPremiumGift)
                     } else if suggestions.contains(.annualPremium) || suggestions.contains(.upgradePremium) || suggestions.contains(.restorePremium), let inAppPurchaseManager = context.inAppPurchaseManager {
                         return inAppPurchaseManager.availableProducts
                         |> map { products -> ChatListNotice? in
@@ -452,19 +432,6 @@ public final class GlobalControlPanelsContext {
                                 }
                                 return nil
                             }
-                        }
-                    } else if !todayBirthdayPeerIds.isEmpty {
-                        return context.engine.data.get(
-                            EngineDataMap(todayBirthdayPeerIds.map(TelegramEngine.EngineData.Item.Peer.Peer.init(id:)))
-                        )
-                        |> map { result -> ChatListNotice? in
-                            var todayBirthdayPeers: [EnginePeer] = []
-                            for (peerId, _) in birthdays {
-                                if let maybePeer = result[peerId], let peer = maybePeer {
-                                    todayBirthdayPeers.append(peer)
-                                }
-                            }
-                            return .birthdayPremiumGift(peers: todayBirthdayPeers, birthdays: birthdays)
                         }
                     } else if suggestions.contains(.setupBirthday) && birthday == nil {
                         return .single(.setupBirthday)
