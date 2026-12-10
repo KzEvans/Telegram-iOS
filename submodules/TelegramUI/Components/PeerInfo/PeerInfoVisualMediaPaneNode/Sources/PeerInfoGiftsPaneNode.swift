@@ -1311,28 +1311,16 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
             })))
             
             if case let .unique(uniqueGift) = gift.gift {
-                items.append(.action(ContextMenuActionItem(text: strings.PeerInfo_Gifts_Context_Transfer, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Peer Info/TransferIcon"), color: theme.contextMenu.primaryColor) }, action: { [weak self] c, f in
-                    c?.dismiss(completion: { [weak self] in
-                        guard let self else {
+                let pane: PeerInfoGiftsPaneNode = self
+                items.append(.action(ContextMenuActionItem(text: strings.PeerInfo_Gifts_Context_Transfer, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Peer Info/TransferIcon"), color: theme.contextMenu.primaryColor) }, action: { [weak pane] c, _ in
+                    c?.dismiss(completion: { [weak pane] in
+                        guard let pane else {
                             return
                         }
-                        let context = self.context
+                        let context: AccountContext = pane.context
                         
                         guard uniqueGift.hostPeerId == nil else {
                             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                            if isUniqueGiftOwnedByMyWallet(context: context, gift: uniqueGift) {
-                                let alertController = textAlertController(
-                                    context: context,
-                                    title: presentationData.strings.Gift_UnavailableAction_Title,
-                                    text: presentationData.strings.Gift_UnavailableAction_MoveToProfileText,
-                                    actions: [
-                                        TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})
-                                    ],
-                                    actionLayout: .vertical
-                                )
-                                self.parentController?.present(alertController, in: .window(.root))
-                                return
-                            }
                             let alertController = textAlertController(
                                 context: context,
                                 title: presentationData.strings.Gift_UnavailableAction_Title,
@@ -1345,18 +1333,18 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
                                 ],
                                 actionLayout: .vertical
                             )
-                            self.parentController?.present(alertController, in: .window(.root))
+                            pane.parentController?.present(alertController, in: .window(.root))
                             return
                         }
                         
                         let _ = (context.account.stateManager.contactBirthdays
                         |> take(1)
-                        |> deliverOnMainQueue).start(next: { [weak self] birthdays in
-                            guard let self, let reference = gift.reference else {
+                        |> deliverOnMainQueue).start(next: { [weak pane] birthdays in
+                            guard let pane, let reference = gift.reference else {
                                 return
                             }
                             var showSelf = false
-                            if self.peerId.namespace == Namespaces.Peer.CloudChannel {
+                            if pane.peerId.namespace == Namespaces.Peer.CloudChannel {
                                 showSelf = true
                             }
                             let transferStars = gift.transferStars ?? 0
@@ -1373,7 +1361,7 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
                             }, withdraw: { reference, keepOnProfile, password in
                                 return profileGifts.withdrawStarGift(reference: reference, keepOnProfile: keepOnProfile, password: password)
                             })
-                            self.parentController?.push(controller)
+                            pane.parentController?.push(controller)
                         })
                     })
                 })))
