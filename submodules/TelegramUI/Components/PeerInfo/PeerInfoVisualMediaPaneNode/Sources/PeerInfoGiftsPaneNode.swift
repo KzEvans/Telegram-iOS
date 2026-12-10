@@ -399,6 +399,14 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
     }
     
     private func displayUnpinScreen(gift: ProfileGiftsContext.State.StarGift, completion: (() -> Void)? = nil) {
+        let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+        let text = presentationData.strings.PeerInfo_Gifts_ToastPinLimit_Text(Int32(self.giftsListView.maxPinnedCount))
+        self.parentController?.present(UndoOverlayController(
+            presentationData: presentationData,
+            content: .info(title: nil, text: text, timeout: nil, customUndoText: nil),
+            elevatedLayout: true,
+            action: { _ in return false }
+        ), in: .window(.root))
     }
     
     func setCurrentCollection(collection: GiftCollection) {
