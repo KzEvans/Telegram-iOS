@@ -1,0 +1,21 @@
+name: Xcode 27.1 runner probe
+on:
+  push:
+    branches: [codex/ipa-runner-probe-20261210]
+    paths: ['.github/workflows/xcode-runner-probe.yml']
+permissions: {}
+jobs:
+  xcode:
+    runs-on: xcode-27
+    timeout-minutes: 3
+    steps:
+      - name: Verify Xcode 27.1 and the device SDK
+        shell: bash
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+        run: |
+          test -d "$DEVELOPER_DIR"
+          version="$(xcodebuild -version)"
+          printf '%s\n' "$version"
+          grep -Fx 'Xcode 27.1' <<< "$version"
+          xcrun --sdk iphoneos --show-sdk-version
