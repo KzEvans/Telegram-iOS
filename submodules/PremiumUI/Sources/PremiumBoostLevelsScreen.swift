@@ -841,8 +841,8 @@ private final class PremiumBoostLevelsSheetComponent: CombinedComponent {
         private let context: AccountContext
         private let peerId: EnginePeer.Id
         fileprivate let mode: PremiumBoostLevelsScreen.Mode
-        fileprivate let status: ChannelBoostStatus?
-        private let myBoostStatus: MyBoostStatus?
+        private var latestBoostStatus: ChannelBoostStatus?
+        private var myBoostStatus: MyBoostStatus?
         private let openPeer: ((EnginePeer) -> Void)?
         private let forceDark: Bool
         
@@ -856,15 +856,13 @@ private final class PremiumBoostLevelsSheetComponent: CombinedComponent {
         private var myBoostCount: Int32 = 0
         private var availableBoosts: [MyBoostStatus.Boost] = []
         private var occupiedBoosts: [MyBoostStatus.Boost] = []
-        private let updatedState = Promise<InternalBoostState?>()
+        private var isApplyingBoost = false
         
         private(set) var boostState: InternalBoostState.DisplayData?
 
         private var hasNextLevel: Bool {
-            if let boostState = self.boostState {
-                return boostState.nextLevelBoosts != nil
-            }
-            return self.status?.nextLevelBoosts != nil
+            // DisplayData can show a previous level during the success animation.
+            return self.latestBoostStatus?.nextLevelBoosts != nil
         }
 
         fileprivate var canApplyBoost: Bool {
@@ -884,7 +882,7 @@ private final class PremiumBoostLevelsSheetComponent: CombinedComponent {
             self.context = context
             self.peerId = peerId
             self.mode = mode
-            self.status = status
+            self.latestBoostStatus = status
             self.myBoostStatus = myBoostStatus
             self.openPeer = openPeer
             self.forceDark = forceDark
@@ -915,33 +913,15 @@ private final class PremiumBoostLevelsSheetComponent: CombinedComponent {
             })
             
             if let status, let myBoostStatus {
-                var myBoostCount: Int32 = 0
-                var currentMyBoostCount: Int32 = 0
-                var availableBoosts: [MyBoostStatus.Boost] = []
-                var occupiedBoosts: [MyBoostStatus.Boost] = []
-                
-                for boost in myBoostStatus.boosts {
-                    if let boostPeer = boost.peer {
-                        if boostPeer.id == peerId {
-                            myBoostCount += 1
-                        } else {
-                            occupiedBoosts.append(boost)
-                        }
-                    } else {
-                        availableBoosts.append(boost)
-                    }
-                }
-                
-                let boosts = max(Int32(status.boosts), myBoostCount)
+                self.updateBoostSlots(myBoostStatus)
+                let boosts = max(Int32(status.boosts), self.myBoostCount)
                 let initialState = InternalBoostState(level: Int32(status.level), currentLevelBoosts: Int32(status.currentLevelBoosts), nextLevelBoosts: status.nextLevelBoosts.flatMap(Int32.init), boosts: boosts)
-                self.boostState = initialState.displayData(myBoostCount: myBoostCount, currentMyBoostCount: 0, replacedBoosts: replacedBoosts?.0)
+                self.boostState = initialState.displayData(myBoostCount: self.myBoostCount, currentMyBoostCount: 0, replacedBoosts: replacedBoosts?.0)
 
-                self.updatedState.set(.single(InternalBoostState(level: Int32(status.level), currentLevelBoosts: Int32(status.currentLevelBoosts), nextLevelBoosts: status.nextLevelBoosts.flatMap(Int32.init), boosts: boosts + 1)))
-                
                 if let (replacedBoosts, sourcePeers) = replacedBoosts {
-                    currentMyBoostCount += 1
-                    
-                    self.boostState = initialState.displayData(myBoostCount: myBoostCount, currentMyBoostCount: 1)
+                    self.currentMyBoostCount += 1
+
+                    self.boostState = initialState.displayData(myBoostCount: self.myBoostCount, currentMyBoostCount: self.currentMyBoostCount)
                     Queue.mainQueue().justDispatch {
                         self.updated(transition: .easeInOut(duration: 0.2))
                     }
@@ -977,11 +957,6 @@ private final class PremiumBoostLevelsSheetComponent: CombinedComponent {
                         controller.present(undoController, in: .current)
                     }
                 }
-                
-                self.availableBoosts = availableBoosts
-                self.occupiedBoosts = occupiedBoosts
-                self.myBoostCount = myBoostCount
-                self.currentMyBoostCount = currentMyBoostCount
             }
         }
         
@@ -989,8 +964,56 @@ private final class PremiumBoostLevelsSheetComponent: CombinedComponent {
             self.peerDisposable?.dispose()
         }
         
+        private func updateBoostSlots(_ status: MyBoostStatus) {
+            self.myBoostStatus = status
+            self.availableBoosts = status.boosts.filter { $0.peer == nil }
+            self.occupiedBoosts = status.boosts.filter { $0.peer != nil && $0.peer?.id != self.peerId }
+            self.myBoostCount = Int32(status.boosts.filter { $0.peer?.id == self.peerId }.count)
+        }
+
+        private func applyBoostInPlace(slot: Int32, boostStatusUpdated: @escaping (ChannelBoostStatus, MyBoostStatus) -> Void) {
+            guard self.hasNextLevel, !self.isApplyingBoost else {
+                return
+            }
+            self.isApplyingBoost = true
+            let context = self.context
+            let peerId = self.peerId
+            let _ = (context.engine.peers.applyChannelBoost(peerId: peerId, slots: [slot])
+            |> mapToSignal { myBoostStatus -> Signal<(ChannelBoostStatus?, MyBoostStatus), NoError> in
+                guard let myBoostStatus else {
+                    return .complete()
+                }
+                return context.engine.peers.getChannelBoostStatus(peerId: peerId)
+                |> map { ($0, myBoostStatus) }
+            }
+            |> deliverOnMainQueue).startStandalone(next: { [weak self] status, myBoostStatus in
+                guard let self else {
+                    return
+                }
+                // When the boost succeeded but its fresh channel status is unavailable, do not reuse the pre-boost eligibility.
+                self.latestBoostStatus = status
+                self.updateBoostSlots(myBoostStatus)
+                self.currentMyBoostCount += 1
+                if let status {
+                    let state = InternalBoostState(level: Int32(status.level), currentLevelBoosts: Int32(status.currentLevelBoosts), nextLevelBoosts: status.nextLevelBoosts.flatMap(Int32.init), boosts: max(Int32(status.boosts), self.myBoostCount))
+                    self.boostState = state.displayData(myBoostCount: self.myBoostCount, currentMyBoostCount: self.currentMyBoostCount)
+                    Queue.mainQueue().async {
+                        boostStatusUpdated(status, myBoostStatus)
+                    }
+                }
+                self.animateSuccess()
+            }, completed: { [weak self] in
+                guard let self else {
+                    return
+                }
+                // applyChannelBoost can complete without a value on a server rejection.
+                self.isApplyingBoost = false
+                self.updated(transition: .easeInOut(duration: 0.2))
+            })
+        }
+
         func updateBoostState() {
-            guard let controller = self.controller else {
+            guard !self.isApplyingBoost, let controller = self.controller else {
                 return
             }
             let context = self.context
@@ -1005,104 +1028,88 @@ private final class PremiumBoostLevelsSheetComponent: CombinedComponent {
             let boostStatusUpdated = controller.boostStatusUpdated
             
             if self.hasNextLevel {
-                if !self.availableBoosts.isEmpty {
-                    let availableBoost = self.availableBoosts.removeFirst()
-                    self.currentMyBoostCount += 1
-                    self.myBoostCount += 1
-                    
-                    let _ = (context.engine.peers.applyChannelBoost(peerId: peerId, slots: [availableBoost.slot])
-                    |> deliverOnMainQueue).startStandalone(next: { [weak self] myBoostStatus in
-                        self?.updatedState.set(context.engine.peers.getChannelBoostStatus(peerId: peerId)
-                        |> beforeNext { boostStatus in
-                            if let boostStatus, let myBoostStatus {
-                                Queue.mainQueue().async {
-                                    boostStatusUpdated(boostStatus, myBoostStatus)
-                                }
-                            }
-                        }
-                        |> map { status in
-                            if let status {
-                                return InternalBoostState(level: Int32(status.level), currentLevelBoosts: Int32(status.currentLevelBoosts), nextLevelBoosts: status.nextLevelBoosts.flatMap(Int32.init), boosts: Int32(status.boosts + 1))
-                            } else {
-                                return nil
-                            }
-                        })
-                    })
-                    
-                    let _ = (self.updatedState.get()
-                    |> take(1)
-                    |> deliverOnMainQueue).startStandalone(next: { [weak self] state in
-                        guard let self, let state else {
-                            return
-                        }
-                        self.boostState = state.displayData(myBoostCount: self.myBoostCount, currentMyBoostCount: self.currentMyBoostCount)
-                        self.updated(transition: .easeInOut(duration: 0.2))
-                        
-                        self.animateSuccess()
-                    })
+                if let availableBoost = self.availableBoosts.first {
+                    self.applyBoostInPlace(slot: availableBoost.slot, boostStatusUpdated: boostStatusUpdated)
                 } else if !self.occupiedBoosts.isEmpty, let myBoostStatus = self.myBoostStatus {
                     if canBoostAgain {
                         let navigationController = controller.navigationController
                         let openPeer = self.openPeer
                         
-                        var dismissReplaceImpl: (() -> Void)?
-                        let replaceController = ReplaceBoostScreen(context: context, peerId: peerId, myBoostStatus: myBoostStatus, replaceBoosts: { slots in
+                        var finishReplacingBoosts: ((ChannelBoostStatus?, MyBoostStatus, Int32, [EnginePeer]) -> Void)?
+                        let replaceController = ReplaceBoostScreen(context: context, peerId: peerId, myBoostStatus: myBoostStatus, replaceBoosts: { slots, onFailure in
                             var sourcePeerIds = Set<EnginePeer.Id>()
                             var sourcePeers: [EnginePeer] = []
                             for boost in myBoostStatus.boosts {
-                                if slots.contains(boost.slot) {
-                                    if let peer = boost.peer {
-                                        if !sourcePeerIds.contains(peer.id) {
-                                            sourcePeerIds.insert(peer.id)
-                                            sourcePeers.append(peer)
-                                        }
-                                    }
+                                if slots.contains(boost.slot), let peer = boost.peer, sourcePeerIds.insert(peer.id).inserted {
+                                    sourcePeers.append(peer)
                                 }
                             }
-                            
-                            let _ = context.engine.peers.applyChannelBoost(peerId: peerId, slots: slots).startStandalone(completed: {
-                                let _ = combineLatest(
-                                    queue: Queue.mainQueue(),
-                                    context.engine.peers.getChannelBoostStatus(peerId: peerId),
-                                    context.engine.peers.getMyBoostStatus()
-                                ).startStandalone(next: { boostStatus, myBoostStatus in
-                                    dismissReplaceImpl?()
-                                    
-                                    if let boostStatus, let myBoostStatus {
-                                        boostStatusUpdated(boostStatus, myBoostStatus)
-                                    }
-                                    
-                                    let levelsController = PremiumBoostLevelsScreen(
-                                        context: context,
-                                        peerId: peerId,
-                                        mode: mode,
-                                        status: boostStatus,
-                                        myBoostStatus: myBoostStatus,
-                                        replacedBoosts: (Int32(slots.count), sourcePeers),
-                                        openStats: nil,
-                                        openGift: nil,
-                                        openPeer: openPeer,
-                                        forceDark: forceDark
-                                    )
-                                    levelsController.boostStatusUpdated = boostStatusUpdated
-                                    if let navigationController {
-                                        navigationController.pushViewController(levelsController, animated: true)
-                                    }
-                                })
+
+                            var didConfirmReplacement = false
+                            let _ = (context.engine.peers.applyChannelBoost(peerId: peerId, slots: slots)
+                            |> take(1)
+                            |> mapToSignal { appliedBoosts -> Signal<(ChannelBoostStatus?, MyBoostStatus), NoError> in
+                                guard let appliedBoosts else {
+                                    return .complete()
+                                }
+                                // A failed/empty refresh cannot turn a confirmed replacement into a retry.
+                                return context.engine.peers.getChannelBoostStatus(peerId: peerId)
+                                |> timeout(5.0, queue: .mainQueue(), alternate: .single(nil))
+                                |> then(.single(nil))
+                                |> take(1)
+                                |> map { ($0, appliedBoosts) }
+                            }
+                            |> deliverOnMainQueue).startStandalone(next: { boostStatus, appliedBoosts in
+                                didConfirmReplacement = true
+                                finishReplacingBoosts?(boostStatus, appliedBoosts, Int32(slots.count), sourcePeers)
+                            }, completed: {
+                                if !didConfirmReplacement {
+                                    onFailure()
+                                }
                             })
                         })
-                        
+
+                        finishReplacingBoosts = { [weak replaceController, weak navigationController] boostStatus, appliedBoosts, replacedCount, sourcePeers in
+                            if let boostStatus {
+                                boostStatusUpdated(boostStatus, appliedBoosts)
+                            }
+                            guard let navigationController, let replaceController, navigationController.viewControllers.last === replaceController else {
+                                return
+                            }
+                            let previousController = navigationController.viewControllers.dropLast().last as? ViewController
+                            replaceController.dismissAnimated()
+
+                            if let boostStatus {
+                                let levelsController = PremiumBoostLevelsScreen(
+                                    context: context,
+                                    peerId: peerId,
+                                    mode: mode,
+                                    status: boostStatus,
+                                    myBoostStatus: appliedBoosts,
+                                    replacedBoosts: (replacedCount, sourcePeers),
+                                    openStats: nil,
+                                    openGift: nil,
+                                    openPeer: openPeer,
+                                    forceDark: forceDark
+                                )
+                                levelsController.boostStatusUpdated = boostStatusUpdated
+                                navigationController.pushViewController(levelsController, animated: true)
+                            } else {
+                                // The mutation was confirmed, but there is no current level to display.
+                                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                                let text = presentationData.strings.ReassignBoost_Boosts(replacedCount)
+                                let undoController = UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: text, timeout: 4.0, customUndoText: nil), elevatedLayout: false, position: .top, action: { _ in return true })
+                                previousController?.present(undoController, in: .window(.root))
+                            }
+                        }
+
                         if let navigationController = controller.navigationController {
                             controller.dismiss(animated: true)
                             navigationController.pushViewController(replaceController, animated: true)
                         }
-                        
-                        dismissReplaceImpl = { [weak replaceController] in
-                            replaceController?.dismissAnimated()
-                        }
                     } else if let boost = self.occupiedBoosts.first, let occupiedPeer = boost.peer {
-                        if let cooldown = boost.cooldownUntil {
-                            let currentTime = Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
+                        let currentTime = Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
+                        if let cooldown = boost.cooldownUntil, cooldown > currentTime {
                             let timeout = cooldown - currentTime
                             let valueText = timeIntervalString(strings: presentationData.strings, value: timeout, usage: .afterTime, preferLowerValue: false)
                             let alertController = textAlertController(
@@ -1123,25 +1130,7 @@ private final class PremiumBoostLevelsSheetComponent: CombinedComponent {
                                     return
                                 }
                                 let replaceController = replaceBoostConfirmationController(context: context, fromPeers: [occupiedPeer], toPeer: peer, commit: { [weak self] in
-                                    self?.currentMyBoostCount += 1
-                                    self?.myBoostCount += 1
-                                    let _ = (context.engine.peers.applyChannelBoost(peerId: peerId, slots: [boost.slot])
-                                    |> deliverOnMainQueue).startStandalone(completed: { [weak self] in
-                                        guard let self else {
-                                            return
-                                        }
-                                        let _ = (self.updatedState.get()
-                                        |> take(1)
-                                        |> deliverOnMainQueue).startStandalone(next: { [weak self] state in
-                                            guard let self, let state else {
-                                                return
-                                            }
-                                            self.boostState = state.displayData(myBoostCount: self.myBoostCount, currentMyBoostCount: self.currentMyBoostCount)
-                                            self.updated(transition: .easeInOut(duration: 0.2))
-                                            
-                                            self.animateSuccess()
-                                        })
-                                    })
+                                    self?.applyBoostInPlace(slot: boost.slot, boostStatusUpdated: boostStatusUpdated)
                                 })
                                 controller.present(replaceController, in: .window(.root))
                             })

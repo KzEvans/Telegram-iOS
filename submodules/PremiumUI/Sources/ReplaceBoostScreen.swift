@@ -382,7 +382,7 @@ private final class ReplaceBoostSheetComponent: CombinedComponent {
                                     combinedAlignment: true
                                 ))
                             ),
-                            isEnabled: !selectedSlots.isEmpty,
+                            isEnabled: !selectedSlots.isEmpty && !state.inProgress,
                             displaysProgress: state.inProgress,
                             action: { [weak state] in
                                 guard let state, !state.inProgress, let controller = controller() as? ReplaceBoostScreen else {
@@ -395,7 +395,20 @@ private final class ReplaceBoostSheetComponent: CombinedComponent {
                                 }
                                 state.inProgress = true
                                 state.updated()
-                                controller.replaceBoosts(slots)
+                                controller.replaceBoosts(slots, { [weak state, weak controller] in
+                                    guard let state else {
+                                        return
+                                    }
+                                    state.inProgress = false
+                                    state.updated()
+                                    guard let controller, controller.navigationController?.viewControllers.last === controller else {
+                                        return
+                                    }
+                                    let presentationData = accountContext.sharedContext.currentPresentationData.with { $0 }
+                                    let undoController = UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: presentationData.strings.Login_UnknownError, timeout: 4.0, customUndoText: nil), elevatedLayout: false, position: .top, action: { _ in return true })
+                                    controller.dismissAllTooltips()
+                                    controller.present(undoController, in: .window(.root))
+                                })
                             }
                         )
                     ),
@@ -434,9 +447,9 @@ private final class ReplaceBoostSheetComponent: CombinedComponent {
 }
 
 public class ReplaceBoostScreen: ViewControllerComponentContainer {
-    fileprivate let replaceBoosts: ([Int32]) -> Void
-    
-    public init(context: AccountContext, peerId: EnginePeer.Id, myBoostStatus: MyBoostStatus, replaceBoosts: @escaping ([Int32]) -> Void) {
+    fileprivate let replaceBoosts: ([Int32], @escaping () -> Void) -> Void
+
+    public init(context: AccountContext, peerId: EnginePeer.Id, myBoostStatus: MyBoostStatus, replaceBoosts: @escaping ([Int32], @escaping () -> Void) -> Void) {
         self.replaceBoosts = replaceBoosts
         
         super.init(
