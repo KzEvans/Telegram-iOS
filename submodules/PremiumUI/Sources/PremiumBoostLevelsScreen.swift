@@ -37,6 +37,7 @@ private final class SheetContent: CombinedComponent {
     let boostState: InternalBoostState.DisplayData?
     let bottomInset: CGFloat
     let boost: () -> Void
+    let canApplyBoost: Bool
     let copyLink: (String) -> Void
     let dismiss: () -> Void
     let openStats: (() -> Void)?
@@ -54,6 +55,7 @@ private final class SheetContent: CombinedComponent {
         boostState: InternalBoostState.DisplayData?,
         bottomInset: CGFloat,
         boost: @escaping () -> Void,
+        canApplyBoost: Bool,
         copyLink: @escaping (String) -> Void,
         dismiss: @escaping () -> Void,
         openStats: (() -> Void)?,
@@ -70,6 +72,7 @@ private final class SheetContent: CombinedComponent {
         self.boostState = boostState
         self.bottomInset = bottomInset
         self.boost = boost
+        self.canApplyBoost = canApplyBoost
         self.copyLink = copyLink
         self.dismiss = dismiss
         self.openStats = openStats
@@ -101,6 +104,9 @@ private final class SheetContent: CombinedComponent {
             return false
         }
         if lhs.bottomInset != rhs.bottomInset {
+            return false
+        }
+        if lhs.canApplyBoost != rhs.canApplyBoost || (lhs.openGift != nil) != (rhs.openGift != nil) {
             return false
         }
         return true
@@ -515,23 +521,30 @@ private final class SheetContent: CombinedComponent {
                 )
                 contentSize.height += linkButton.size.height + 16.0
                 
-                let boostButton = boostButton.update(
-                    component: ButtonComponent(
-                        background: ButtonComponent.Background(
-                            style: .glass,
-                            color: theme.list.itemCheckColors.fillColor,
-                            foreground: theme.list.itemCheckColors.foregroundColor,
-                            pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
+                let buttonWidth = component.canApplyBoost ? (context.availableSize.width - 8.0 - sideInset * 2.0) / 2.0 : context.availableSize.width - sideInset * 2.0
+                if component.canApplyBoost {
+                    let boostButton = boostButton.update(
+                        component: ButtonComponent(
+                            background: ButtonComponent.Background(
+                                style: .glass,
+                                color: theme.list.itemCheckColors.fillColor,
+                                foreground: theme.list.itemCheckColors.foregroundColor,
+                                pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
+                            ),
+                            content: AnyComponentWithIdentity(id: 0, component: AnyComponent(Text(text: strings.ChannelBoost_Boost, font: Font.semibold(17.0), color: theme.list.itemCheckColors.foregroundColor))),
+                            action: {
+                                component.boost()
+                            }
                         ),
-                        content: AnyComponentWithIdentity(id: 0, component: AnyComponent(Text(text: strings.ChannelBoost_Boost, font: Font.semibold(17.0), color: theme.list.itemCheckColors.foregroundColor))),
-                        action: {
-                            component.boost()
-                        }
-                    ),
-                    availableSize: CGSize(width: (context.availableSize.width - 8.0 - sideInset * 2.0) / 2.0, height: 52.0),
-                    transition: context.transition
-                )
-                
+                        availableSize: CGSize(width: buttonWidth, height: 52.0),
+                        transition: context.transition
+                    )
+                    let boostButtonFrame = CGRect(origin: CGPoint(x: sideInset, y: contentSize.height), size: boostButton.size)
+                    context.add(boostButton
+                        .position(boostButtonFrame.center)
+                    )
+                }
+
                 let copyButton = copyButton.update(
                     component: ButtonComponent(
                         background: ButtonComponent.Background(
@@ -546,21 +559,17 @@ private final class SheetContent: CombinedComponent {
                             component.dismiss()
                         }
                     ),
-                    availableSize: CGSize(width: (context.availableSize.width - 8.0 - sideInset * 2.0) / 2.0, height: 52.0),
+                    availableSize: CGSize(width: buttonWidth, height: 52.0),
                     transition: context.transition
                 )
                 
-                let boostButtonFrame = CGRect(origin: CGPoint(x: sideInset, y: contentSize.height), size: boostButton.size)
-                context.add(boostButton
-                    .position(boostButtonFrame.center)
-                )
                 let copyButtonFrame = CGRect(origin: CGPoint(x: context.availableSize.width - sideInset - copyButton.size.width, y: contentSize.height), size: copyButton.size)
                 context.add(copyButton
                     .position(copyButtonFrame.center)
                 )
-                contentSize.height += boostButton.size.height
-                
-                if premiumConfiguration.giveawayGiftsPurchaseAvailable {
+                contentSize.height += copyButton.size.height
+
+                if premiumConfiguration.giveawayGiftsPurchaseAvailable, let openGift = component.openGift {
                     let orText = orText.update(
                         component: MultilineTextComponent(text: .plain(NSAttributedString(string: strings.ChannelBoost_Or, font: Font.regular(15.0), textColor: textColor.withAlphaComponent(0.8), paragraphAlignment: .center))),
                         availableSize: CGSize(width: context.availableSize.width - sideInset * 2.0, height: context.availableSize.height),
@@ -611,7 +620,7 @@ private final class SheetContent: CombinedComponent {
                                 return nil
                             },
                             tapAction: { _, _ in
-                                component.openGift?()
+                                openGift()
                             }
                         ),
                         availableSize: CGSize(width: context.availableSize.width - textSideInset * 2.0, height: context.availableSize.height),
@@ -850,7 +859,18 @@ private final class PremiumBoostLevelsSheetComponent: CombinedComponent {
         private let updatedState = Promise<InternalBoostState?>()
         
         private(set) var boostState: InternalBoostState.DisplayData?
-        
+
+        private var hasNextLevel: Bool {
+            if let boostState = self.boostState {
+                return boostState.nextLevelBoosts != nil
+            }
+            return self.status?.nextLevelBoosts != nil
+        }
+
+        fileprivate var canApplyBoost: Bool {
+            return self.hasNextLevel && (!self.context.isPremium || !self.availableBoosts.isEmpty || (!self.occupiedBoosts.isEmpty && self.myBoostStatus != nil))
+        }
+
         init(
             context: AccountContext,
             peerId: EnginePeer.Id,
@@ -977,7 +997,6 @@ private final class PremiumBoostLevelsSheetComponent: CombinedComponent {
             let peerId = self.peerId
             let isGroup = self.isGroup ?? false
             let mode = self.mode
-            let status = self.status
             let isPremium = context.isPremium
             let premiumConfiguration = PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with({ $0 }))
             let canBoostAgain = premiumConfiguration.boostsPerGiftCount > 0
@@ -985,8 +1004,9 @@ private final class PremiumBoostLevelsSheetComponent: CombinedComponent {
             let forceDark = self.forceDark
             let boostStatusUpdated = controller.boostStatusUpdated
             
-            if let _ = status?.nextLevelBoosts {
-                if let availableBoost = self.availableBoosts.first {
+            if self.hasNextLevel {
+                if !self.availableBoosts.isEmpty {
+                    let availableBoost = self.availableBoosts.removeFirst()
                     self.currentMyBoostCount += 1
                     self.myBoostCount += 1
                     
@@ -1020,8 +1040,6 @@ private final class PremiumBoostLevelsSheetComponent: CombinedComponent {
                         
                         self.animateSuccess()
                     })
-                    
-                    self.availableBoosts.removeFirst()
                 } else if !self.occupiedBoosts.isEmpty, let myBoostStatus = self.myBoostStatus {
                     if canBoostAgain {
                         let navigationController = controller.navigationController
@@ -1133,38 +1151,7 @@ private final class PremiumBoostLevelsSheetComponent: CombinedComponent {
                     }
                 } else {
                     if isPremium {
-                        if !canBoostAgain {
-                            controller.dismissAnimated()
-                        } else {
-                            let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
-                            |> deliverOnMainQueue).start(next: { [weak controller] peer in
-                                guard let peer, let controller else {
-                                    return
-                                }
-                                let alertController = textAlertController(
-                                    sharedContext: context.sharedContext,
-                                    updatedPresentationData: nil,
-                                    title: presentationData.strings.ChannelBoost_MoreBoosts_Title,
-                                    text: presentationData.strings.ChannelBoost_MoreBoosts_Text(peer.compactDisplayTitle, "\(premiumConfiguration.boostsPerGiftCount)").string,
-                                    actions: [
-                                        TextAlertAction(type: .defaultAction, title: presentationData.strings.ChannelBoost_MoreBoosts_Gift, action: { [weak controller] in
-                                            if let navigationController = controller?.navigationController {
-                                                controller?.dismissAnimated()
-                                                
-                                                Queue.mainQueue().after(0.4) {
-                                                    let giftController = context.sharedContext.makePremiumGiftController(context: context, source: .channelBoost, completion: nil)
-                                                    navigationController.pushViewController(giftController, animated: true)
-                                                }
-                                            }
-                                        }),
-                                        TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Close, action: {})
-                                    ],
-                                    actionLayout: .vertical,
-                                    parseMarkdown: true
-                                )
-                                controller.present(alertController, in: .window(.root))
-                            })
-                        }
+                        controller.dismissAnimated()
                     } else {
                         let alertController = textAlertController(
                             sharedContext: context.sharedContext,
@@ -1346,7 +1333,7 @@ private final class PremiumBoostLevelsSheetComponent: CombinedComponent {
             }
             
             var bottomButtonTitle: String?
-            if case .user = state.mode, state.status?.nextLevelBoosts != nil {
+            if case .user = state.mode, state.canApplyBoost {
                 if state.currentMyBoostCount > 0 {
                     bottomButtonTitle = strings.ChannelBoost_BoostAgain
                 } else if state.isGroup == true {
@@ -1377,6 +1364,7 @@ private final class PremiumBoostLevelsSheetComponent: CombinedComponent {
                         boost: { [weak state] in
                             state?.updateBoostState()
                         },
+                        canApplyBoost: state.canApplyBoost,
                         copyLink: { [weak state] link in
                             state?.copyLink(link)
                         },

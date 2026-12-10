@@ -12,8 +12,6 @@ import ViewControllerComponent
 import MultilineTextComponent
 import BundleIconComponent
 import UndoUI
-import Markdown
-import TextFormat
 import ButtonComponent
 import PeerListItemComponent
 import TelegramStringFormatting
@@ -22,6 +20,19 @@ import ResizableSheetComponent
 import GlassBarButtonComponent
 import ListSectionComponent
 
+private func boostReassignmentTimestamp() -> Int32 {
+    return Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
+}
+
+private func reassignableBoostSelection(occupiedBoosts: [MyBoostStatus.Boost], requestedSlots: [Int32], at timestamp: Int32) -> [Int32] {
+    let availableSlots = occupiedBoosts.filter { ($0.cooldownUntil ?? timestamp) <= timestamp }.map(\.slot)
+    if occupiedBoosts.count == 1 {
+        return availableSlots
+    }
+    let availableSlotSet = Set(availableSlots)
+    return requestedSlots.filter { availableSlotSet.contains($0) }
+}
+
 private final class ReplaceBoostSheetContent: CombinedComponent {
     typealias EnvironmentType = ViewControllerComponentContainer.Environment
     
@@ -29,18 +40,18 @@ private final class ReplaceBoostSheetContent: CombinedComponent {
     let peerId: EnginePeer.Id
     let myBoostStatus: MyBoostStatus
     let selectedSlots: [Int32]
+    let currentTime: Int32
     let toggleSlot: (Int32) -> Void
     let presentController: (ViewController) -> Void
-    let giftPremium: () -> Void
-    
-    init(context: AccountContext, peerId: EnginePeer.Id, myBoostStatus: MyBoostStatus, selectedSlots: [Int32], toggleSlot: @escaping (Int32) -> Void, presentController: @escaping (ViewController) -> Void, giftPremium: @escaping () -> Void) {
+
+    init(context: AccountContext, peerId: EnginePeer.Id, myBoostStatus: MyBoostStatus, selectedSlots: [Int32], currentTime: Int32, toggleSlot: @escaping (Int32) -> Void, presentController: @escaping (ViewController) -> Void) {
         self.context = context
         self.peerId = peerId
         self.myBoostStatus = myBoostStatus
         self.selectedSlots = selectedSlots
+        self.currentTime = currentTime
         self.toggleSlot = toggleSlot
         self.presentController = presentController
-        self.giftPremium = giftPremium
     }
     
     static func ==(lhs: ReplaceBoostSheetContent, rhs: ReplaceBoostSheetContent) -> Bool {
@@ -53,7 +64,7 @@ private final class ReplaceBoostSheetContent: CombinedComponent {
         if lhs.myBoostStatus != rhs.myBoostStatus {
             return false
         }
-        if lhs.selectedSlots != rhs.selectedSlots {
+        if lhs.selectedSlots != rhs.selectedSlots || lhs.currentTime != rhs.currentTime {
             return false
         }
         return true
@@ -61,14 +72,10 @@ private final class ReplaceBoostSheetContent: CombinedComponent {
     
     final class State: ComponentState {
         private let disposable = MetaDisposable()
-        private var timer: SwiftSignalKit.Timer?
         
         var peer: EnginePeer?
-        var currentTime: Int32
         
         init(context: AccountContext, peerId: EnginePeer.Id) {
-            self.currentTime = Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
-            
             super.init()
             
             self.disposable.set((context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
@@ -79,19 +86,10 @@ private final class ReplaceBoostSheetContent: CombinedComponent {
                 self.peer = peer
                 self.updated()
             }))
-            
-            self.timer = SwiftSignalKit.Timer(timeout: 0.5, repeat: true, completion: { [weak self] in
-                if let self {
-                    self.currentTime = Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
-                    self.updated()
-                }
-            }, queue: Queue.mainQueue())
-            self.timer?.start()
         }
         
         deinit {
             self.disposable.dispose()
-            self.timer?.invalidate()
         }
     }
     
@@ -101,7 +99,6 @@ private final class ReplaceBoostSheetContent: CombinedComponent {
     
     static var body: Body {
         let header = Child(ReplaceBoostHeaderComponent.self)
-        let description = Child(MultilineTextComponent.self)
         let boostsSection = Child(ListSectionComponent.self)
         
         return { context in
@@ -112,7 +109,6 @@ private final class ReplaceBoostSheetContent: CombinedComponent {
             let theme = environment.theme.withModalBlocksBackground()
             let strings = environment.strings
             
-            let textSideInset: CGFloat = 32.0
             let sideInset: CGFloat = 16.0 + environment.safeInsets.left
             let rightSideInset: CGFloat = 16.0 + environment.safeInsets.right
             let bandCenterX: CGFloat = environment.safeInsets.left + (availableSize.width - environment.safeInsets.left - environment.safeInsets.right) / 2.0
@@ -150,50 +146,6 @@ private final class ReplaceBoostSheetContent: CombinedComponent {
             }
             contentHeight += avatarHeight + 20.0
             
-            let textFont = Font.regular(15.0)
-            let boldTextFont = Font.semibold(15.0)
-            let textColor = theme.list.itemPrimaryTextColor
-            let linkColor = theme.list.itemAccentColor
-            let markdownAttributes = MarkdownAttributes(body: MarkdownAttributeSet(font: textFont, textColor: textColor), bold: MarkdownAttributeSet(font: boldTextFont, textColor: textColor), link: MarkdownAttributeSet(font: textFont, textColor: linkColor), linkAttribute: { contents in
-                return (TelegramTextAttributes.URL, contents)
-            })
-            
-            let premiumConfiguration = PremiumConfiguration.with(appConfiguration: component.context.currentAppConfiguration.with({ $0 }))
-            
-            var channelName = state.peer?.compactDisplayTitle ?? ""
-            if channelName.count > 48 {
-                channelName = "\(channelName.prefix(48))..."
-            }
-            let descriptionString = strings.ReassignBoost_DescriptionWithLink(channelName, "\(premiumConfiguration.boostsPerGiftCount)").string
-            
-            let giftPremium = component.giftPremium
-            let description = description.update(
-                component: MultilineTextComponent(
-                    text: .markdown(text: descriptionString, attributes: markdownAttributes),
-                    horizontalAlignment: .center,
-                    maximumNumberOfLines: 0,
-                    lineSpacing: 0.1,
-                    highlightColor: theme.list.itemAccentColor.withAlphaComponent(0.2),
-                    highlightAction: { attributes in
-                        if let _ = attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)] {
-                            return NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)
-                        } else {
-                            return nil
-                        }
-                    },
-                    tapAction: { _, _ in
-                        giftPremium()
-                    }
-                ),
-                environment: {},
-                availableSize: CGSize(width: availableSize.width - sideInset - rightSideInset - textSideInset, height: availableSize.height),
-                transition: .immediate
-            )
-            context.add(description
-                .position(CGPoint(x: bandCenterX, y: contentHeight + description.size.height / 2.0))
-            )
-            contentHeight += description.size.height + 24.0
-            
             let hasSelection = occupiedBoosts.count > 1
             
             let accountContext = component.context
@@ -208,8 +160,8 @@ private final class ReplaceBoostSheetContent: CombinedComponent {
                 
                 var isEnabled = true
                 let subtitle: String
-                if let cooldownUntil = boost.cooldownUntil, cooldownUntil > state.currentTime {
-                    let duration = cooldownUntil - state.currentTime
+                if let cooldownUntil = boost.cooldownUntil, cooldownUntil > component.currentTime {
+                    let duration = cooldownUntil - component.currentTime
                     let durationValue = stringForDuration(duration, position: nil)
                     subtitle = strings.ReassignBoost_AvailableIn(durationValue).string
                     isEnabled = false
@@ -245,7 +197,7 @@ private final class ReplaceBoostSheetContent: CombinedComponent {
                                         toggleSlot(boost.slot)
                                     } else {
                                         let presentationData = accountContext.sharedContext.currentPresentationData.with { $0 }
-                                        let undoController = UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: strings.ReassignBoost_WaitForCooldown("\(premiumConfiguration.boostsPerGiftCount)").string, timeout: nil, customUndoText: nil), elevatedLayout: false, position: .top, action: { _ in return true })
+                                        let undoController = UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: subtitle, timeout: nil, customUndoText: nil), elevatedLayout: false, position: .top, action: { _ in return true })
                                         presentController(undoController)
                                     }
                                 }
@@ -286,13 +238,11 @@ private final class ReplaceBoostSheetComponent: CombinedComponent {
     let context: AccountContext
     let peerId: EnginePeer.Id
     let myBoostStatus: MyBoostStatus
-    let initiallySelectedSlot: Int32?
-    
-    init(context: AccountContext, peerId: EnginePeer.Id, myBoostStatus: MyBoostStatus, initiallySelectedSlot: Int32?) {
+
+    init(context: AccountContext, peerId: EnginePeer.Id, myBoostStatus: MyBoostStatus) {
         self.context = context
         self.peerId = peerId
         self.myBoostStatus = myBoostStatus
-        self.initiallySelectedSlot = initiallySelectedSlot
     }
     
     static func ==(lhs: ReplaceBoostSheetComponent, rhs: ReplaceBoostSheetComponent) -> Bool {
@@ -311,18 +261,29 @@ private final class ReplaceBoostSheetComponent: CombinedComponent {
     final class State: ComponentState {
         var selectedSlots: [Int32] = []
         var inProgress = false
-        
-        init(initiallySelectedSlot: Int32?) {
+        private(set) var currentTime = boostReassignmentTimestamp()
+        private var timer: SwiftSignalKit.Timer?
+
+        override init() {
             super.init()
-            
-            if let initiallySelectedSlot {
-                self.selectedSlots.append(initiallySelectedSlot)
-            }
+            self.timer = SwiftSignalKit.Timer(timeout: 0.5, repeat: true, completion: { [weak self] in
+                let currentTime = boostReassignmentTimestamp()
+                guard let self, self.currentTime != currentTime else {
+                    return
+                }
+                self.currentTime = currentTime
+                self.updated()
+            }, queue: Queue.mainQueue())
+            self.timer?.start()
+        }
+
+        deinit {
+            self.timer?.invalidate()
         }
     }
     
     func makeState() -> State {
-        return State(initiallySelectedSlot: self.initiallySelectedSlot)
+        return State()
     }
     
     static var body: Body {
@@ -350,14 +311,17 @@ private final class ReplaceBoostSheetComponent: CombinedComponent {
             }
             
             let accountContext = component.context
-            
+            let occupiedBoosts = component.myBoostStatus.boosts.filter { $0.peer?.id != component.peerId && $0.peer != nil }
+            let selectedSlots = reassignableBoostSelection(occupiedBoosts: occupiedBoosts, requestedSlots: state.selectedSlots, at: state.currentTime)
+
             let sheet = sheet.update(
                 component: ResizableSheetComponent<EnvironmentType>(
                     content: AnyComponent<EnvironmentType>(ReplaceBoostSheetContent(
                         context: accountContext,
                         peerId: component.peerId,
                         myBoostStatus: component.myBoostStatus,
-                        selectedSlots: state.selectedSlots,
+                        selectedSlots: selectedSlots,
+                        currentTime: state.currentTime,
                         toggleSlot: { [weak state] slot in
                             guard let state, !state.inProgress else {
                                 return
@@ -375,18 +339,6 @@ private final class ReplaceBoostSheetComponent: CombinedComponent {
                             }
                             controller.dismissAllTooltips()
                             controller.present(c, in: .window(.root))
-                        },
-                        giftPremium: {
-                            guard let controller = controller() else {
-                                return
-                            }
-                            let navigationController = controller.navigationController
-                            animateOut.invoke(Action { _ in
-                                controller.dismiss(completion: {
-                                    let giftController = accountContext.sharedContext.makePremiumGiftController(context: accountContext, source: .channelBoost, completion: nil)
-                                    navigationController?.pushViewController(giftController, animated: true)
-                                })
-                            })
                         }
                     )),
                     titleItem: AnyComponent(
@@ -421,7 +373,7 @@ private final class ReplaceBoostSheetComponent: CombinedComponent {
                                 id: AnyHashable(0),
                                 component: AnyComponent(ButtonTextContentComponent(
                                     text: strings.ReassignBoost_ReassignBoosts,
-                                    badge: state.selectedSlots.count,
+                                    badge: selectedSlots.count,
                                     textColor: theme.list.itemCheckColors.foregroundColor,
                                     badgeBackground: theme.list.itemCheckColors.foregroundColor,
                                     badgeForeground: theme.list.itemCheckColors.fillColor,
@@ -430,15 +382,20 @@ private final class ReplaceBoostSheetComponent: CombinedComponent {
                                     combinedAlignment: true
                                 ))
                             ),
-                            isEnabled: !state.selectedSlots.isEmpty,
+                            isEnabled: !selectedSlots.isEmpty,
                             displaysProgress: state.inProgress,
                             action: { [weak state] in
-                                guard let state, !state.inProgress, !state.selectedSlots.isEmpty else {
+                                guard let state, !state.inProgress, let controller = controller() as? ReplaceBoostScreen else {
+                                    return
+                                }
+                                // Recheck the slots shown on the button using the current time, not the last layout tick.
+                                let slots = reassignableBoostSelection(occupiedBoosts: occupiedBoosts, requestedSlots: state.selectedSlots, at: boostReassignmentTimestamp())
+                                guard !slots.isEmpty, slots == selectedSlots else {
                                     return
                                 }
                                 state.inProgress = true
                                 state.updated()
-                                (controller() as? ReplaceBoostScreen)?.replaceBoosts(state.selectedSlots)
+                                controller.replaceBoosts(slots)
                             }
                         )
                     ),
@@ -480,12 +437,6 @@ public class ReplaceBoostScreen: ViewControllerComponentContainer {
     fileprivate let replaceBoosts: ([Int32]) -> Void
     
     public init(context: AccountContext, peerId: EnginePeer.Id, myBoostStatus: MyBoostStatus, replaceBoosts: @escaping ([Int32]) -> Void) {
-        var initiallySelectedSlot: Int32?
-        let occupiedBoosts = myBoostStatus.boosts.filter { $0.peer?.id != peerId && $0.peer != nil }
-        if occupiedBoosts.count == 1, let boost = occupiedBoosts.first {
-            initiallySelectedSlot = boost.slot
-        }
-        
         self.replaceBoosts = replaceBoosts
         
         super.init(
@@ -493,8 +444,7 @@ public class ReplaceBoostScreen: ViewControllerComponentContainer {
             component: ReplaceBoostSheetComponent(
                 context: context,
                 peerId: peerId,
-                myBoostStatus: myBoostStatus,
-                initiallySelectedSlot: initiallySelectedSlot
+                myBoostStatus: myBoostStatus
             ),
             navigationBarAppearance: .none,
             statusBarStyle: .ignore,

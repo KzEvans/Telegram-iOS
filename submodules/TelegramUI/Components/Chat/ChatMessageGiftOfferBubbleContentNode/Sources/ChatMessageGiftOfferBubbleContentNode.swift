@@ -23,7 +23,6 @@ import ChatMessageBubbleContentNode
 import ChatMessageItemCommon
 import TextNodeWithEntities
 import GiftItemComponent
-import TextLoadingEffect
 
 private func attributedServiceMessageString(theme: ChatPresentationThemeData, strings: PresentationStrings, nameDisplayOrder: PresentationPersonNameOrder, dateTimeFormat: PresentationDateTimeFormat, message: EngineMessage, accountPeerId: EnginePeer.Id) -> NSAttributedString? {
     return universalServiceMessageString(presentationData: (theme.theme, theme.wallpaper), strings: strings, nameDisplayOrder: nameDisplayOrder, dateTimeFormat: dateTimeFormat, message: message, accountPeerId: accountPeerId, forChatList: false, forForumOverview: false, forAdditionalServiceMessage: true)
@@ -34,13 +33,6 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
     private let titleNode: TextNode
     private let subtitleNode: TextNodeWithEntities
     private let giftIcon = ComponentView<Empty>()
-    
-    private let buttonNode: HighlightTrackingButtonNode
-    private let buttonStarsNode: PremiumStarsNode
-    private let buttonTitleNode: TextNode
-    /// The shimmer over the button while the card's action is being prepared (an on-chain offer's withdrawal), the
-    /// one inline keyboard buttons show while they load.
-    private var buttonLoadingEffectView: TextLoadingEffectView?
     
     /// The owner's accepted on-chain offer has a service line under the card, drawn as the line above a gift's card
     /// is: "you accepted the offer". Every other outcome is told inside the card, and the message the server sends
@@ -103,18 +95,6 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
         self.subtitleNode.textNode.isUserInteractionEnabled = false
         self.subtitleNode.textNode.displaysAsynchronously = false
         
-        self.buttonNode = HighlightTrackingButtonNode()
-        self.buttonNode.clipsToBounds = true
-        self.buttonNode.cornerRadius = 17.0
-        self.buttonNode.isHidden = true
-        
-        self.buttonStarsNode = PremiumStarsNode()
-        self.buttonStarsNode.isUserInteractionEnabled = false
-        
-        self.buttonTitleNode = TextNode()
-        self.buttonTitleNode.isUserInteractionEnabled = false
-        self.buttonTitleNode.displaysAsynchronously = false
-        
         super.init()
         
         self.addSubnode(self.titleNode)
@@ -122,28 +102,6 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
         for outcomeLine in self.outcomeLines {
             self.addSubnode(outcomeLine.labelNode)
         }
-        self.addSubnode(self.buttonNode)
-        self.buttonNode.addSubnode(self.buttonStarsNode)
-        self.buttonNode.addSubnode(self.buttonTitleNode)
-        
-        self.buttonNode.highligthedChanged = { [weak self] highlighted in
-            if let self {
-                // While its action is being prepared the button shimmers and does not react to touches.
-                if let item = self.item, item.controllerInteraction.onchainOfferMessageIdsInProgress.contains(item.message.id) {
-                    self.buttonNode.layer.removeAnimation(forKey: "opacity")
-                    self.buttonNode.alpha = 1.0
-                    return
-                }
-                if highlighted {
-                    self.buttonNode.layer.removeAnimation(forKey: "opacity")
-                    self.buttonNode.alpha = 0.4
-                } else {
-                    self.buttonNode.alpha = 1.0
-                    self.buttonNode.layer.animateAlpha(from: 0.4, to: 1.0, duration: 0.2)
-                }
-            }
-        }
-        self.buttonNode.addTarget(self, action: #selector(self.buttonPressed), forControlEvents: .touchUpInside)
     }
     
     required public init?(coder aDecoder: NSCoder) {
@@ -153,16 +111,6 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
     deinit {
         self.fetchDisposable?.dispose()
         self.countdownTimer?.invalidate()
-    }
-    
-    @objc private func buttonPressed() {
-        guard let item = self.item else {
-            return
-        }
-        if item.controllerInteraction.onchainOfferMessageIdsInProgress.contains(item.message.id) {
-            return
-        }
-        let _ = item.controllerInteraction.openMessage(item.message, OpenMessageParams(mode: .default))
     }
     
     private static func countdownString(_ value: Int32) -> String {
@@ -204,7 +152,6 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
     override public func asyncLayoutContent() -> (_ item: ChatMessageBubbleContentItem, _ layoutConstants: ChatMessageItemLayoutConstants, _ preparePosition: ChatMessageBubblePreparePosition, _ messageSelection: Bool?, _ constrainedSize: CGSize, _ avatarInset: CGFloat) -> (ChatMessageBubbleContentProperties, unboundSize: CGSize?, maxWidth: CGFloat, layout: (CGSize, ChatMessageBubbleContentPosition) -> (CGFloat, (CGFloat) -> (CGSize, (ListViewItemUpdateAnimation, Bool, ListViewItemApply?) -> Void))) {
         let makeTitleLayout = TextNode.asyncLayout(self.titleNode)
         let makeSubtitleLayout = TextNodeWithEntities.asyncLayout(self.subtitleNode)
-        let makeButtonTitleLayout = TextNode.asyncLayout(self.buttonTitleNode)
         let makeOutcomeLabelLayouts = self.outcomeLines.map { TextNode.asyncLayout($0.labelNode) }
         let cachedOutcomeMaskImages = self.outcomeLines.map { $0.cachedMaskImage }
                             
@@ -228,7 +175,6 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                 let text: String
                 var additionalText: String = ""
                 var countdownExpiresAt: Int32?
-                var buttonTitle: String?
                 var isSold = false
                 var isOnchainOffer = false
                 var outcomeTexts: [String] = []
@@ -330,7 +276,6 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                         additionalText = strings.Notification_StarGiftOnchainOffer_Status_Cancelling
                     } else if offer.expiresAt > currentTimestamp {
                         countdownExpiresAt = offer.expiresAt
-                        buttonTitle = isBuyer ? strings.Notification_StarGiftOnchainOffer_Withdraw : strings.Notification_StarGiftOnchainOffer_Review
                     } else {
                         // Past `expires_at` the backend still has to confirm the expiry and the refund on-chain.
                         additionalText = strings.Notification_StarGiftOnchainOffer_Status_Expired
@@ -360,17 +305,11 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                 let textConstrainedSize = CGSize(width: giftSize.width - 32.0, height: CGFloat.greatestFiniteMagnitude)
                 let (subtitleLayout, subtitleApply) = makeSubtitleLayout(TextNodeLayoutArguments(attributedString: attributedText, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: textConstrainedSize, alignment: .center, cutout: nil, insets: UIEdgeInsets()))
                 
-                let (buttonTitleLayout, buttonTitleApply) = makeButtonTitleLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: buttonTitle ?? "", font: Font.semibold(15.0), textColor: textColor, paragraphAlignment: .center), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: giftSize.width - 32.0, height: CGFloat.greatestFiniteMagnitude), alignment: .center, cutout: nil, insets: UIEdgeInsets()))
-                let buttonSize = CGSize(width: buttonTitleLayout.size.width + 38.0, height: 34.0)
-                
                 if isOnchainOffer {
-                    // Offer text, then the status (separated by a blank line's height), then the action button.
+                    // Offer text, then the status (separated by a blank line's height).
                     var height: CGFloat = 126.0 + subtitleLayout.size.height
                     if titleLayout.size.height > 0.0 && !(additionalText.isEmpty && countdownExpiresAt == nil) {
                         height += 14.0 + titleLayout.size.height
-                    }
-                    if buttonTitle != nil {
-                        height += 12.0 + buttonSize.height
                     }
                     height += 16.0
                     giftSize.height = height
@@ -425,7 +364,6 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                                 placeholderColor: item.presentationData.theme.theme.chat.message.freeform.withWallpaper.reactionInactiveBackground,
                                 attemptSynchronous: synchronousLoads
                             ))
-                            let _ = buttonTitleApply()
                             
                             var outcomeOriginY = mediaBackgroundFrame.maxY + 11.0
                             for index in 0 ..< strongSelf.outcomeLines.count {
@@ -455,35 +393,6 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                             } else if let countdownTimer = strongSelf.countdownTimer {
                                 strongSelf.countdownTimer = nil
                                 countdownTimer.invalidate()
-                            }
-                            
-                            let overlayColor = item.presentationData.theme.theme.overallDarkAppearance ? UIColor(rgb: 0xffffff, alpha: 0.12) : UIColor(rgb: 0x000000, alpha: 0.12)
-                            strongSelf.buttonNode.isHidden = buttonTitle == nil
-                            strongSelf.buttonNode.backgroundColor = overlayColor
-                            let buttonFrame = CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - buttonSize.width) / 2.0), y: titleFrame.maxY + 12.0), size: buttonSize)
-                            animation.animator.updateFrame(layer: strongSelf.buttonNode.layer, frame: buttonFrame, completion: nil)
-                            strongSelf.buttonStarsNode.frame = CGRect(origin: .zero, size: buttonSize)
-                            strongSelf.buttonTitleNode.frame = CGRect(origin: CGPoint(x: 19.0, y: 8.0), size: buttonTitleLayout.size)
-                            
-                            let buttonInProgress = buttonTitle != nil && item.controllerInteraction.onchainOfferMessageIdsInProgress.contains(item.message.id)
-                            if buttonInProgress {
-                                let loadingEffectView: TextLoadingEffectView
-                                if let current = strongSelf.buttonLoadingEffectView {
-                                    loadingEffectView = current
-                                } else {
-                                    loadingEffectView = TextLoadingEffectView(frame: CGRect())
-                                    loadingEffectView.isUserInteractionEnabled = false
-                                    strongSelf.buttonLoadingEffectView = loadingEffectView
-                                    strongSelf.buttonNode.view.insertSubview(loadingEffectView, at: 0)
-                                }
-                                let loadingRect = CGRect(origin: .zero, size: buttonSize)
-                                loadingEffectView.frame = loadingRect
-                                loadingEffectView.update(color: UIColor(white: 1.0, alpha: 1.0), rect: loadingRect, path: UIBezierPath(roundedRect: loadingRect, cornerRadius: buttonSize.height / 2.0).cgPath)
-                            } else if let loadingEffectView = strongSelf.buttonLoadingEffectView {
-                                strongSelf.buttonLoadingEffectView = nil
-                                loadingEffectView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak loadingEffectView] _ in
-                                    loadingEffectView?.removeFromSuperview()
-                                })
                             }
                             
                             if strongSelf.mediaBackgroundContent == nil, let backgroundContent = item.controllerInteraction.presentationContext.backgroundNode?.makeBubbleBackground(for: .free) {
@@ -582,16 +491,6 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
 
     override public func unreadMessageRangeUpdated() {
         self.updateVisibility()
-    }
-    
-    override public func tapActionAtPoint(_ point: CGPoint, gesture: TapLongTapOrDoubleTapGesture, isEstimating: Bool) -> ChatMessageBubbleContentTapAction {
-        if !self.buttonNode.isHidden && self.buttonNode.frame.contains(point) {
-            return ChatMessageBubbleContentTapAction(content: .ignore)
-        } else if self.mediaBackgroundContent?.frame.contains(point) == true {
-            return ChatMessageBubbleContentTapAction(content: .openMessage)
-        } else {
-            return ChatMessageBubbleContentTapAction(content: .none)
-        }
     }
     
     private func updateVisibility() {

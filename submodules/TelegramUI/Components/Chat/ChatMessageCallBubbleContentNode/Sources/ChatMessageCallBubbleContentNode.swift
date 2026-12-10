@@ -11,6 +11,7 @@ import ChatMessageDateAndStatusNode
 import SwiftSignalKit
 import AnimatedAvatarSetNode
 import AvatarNode
+import AccountContext
 
 private let titleFont: UIFont = Font.medium(16.0)
 private let labelFont: UIFont = Font.regular(13.0)
@@ -74,6 +75,9 @@ public class ChatMessageCallBubbleContentNode: ChatMessageBubbleContentNode {
     }
     
     override public func accessibilityActivate() -> Bool {
+        guard self.item?.context.sharedContext.callManager != nil else {
+            return false
+        }
         self.callButtonPressed()
         return true
     }
@@ -306,7 +310,10 @@ public class ChatMessageCallBubbleContentNode: ChatMessageBubbleContentNode {
                 boundingSize.width += layoutConstants.text.bubbleInsets.left + layoutConstants.text.bubbleInsets.right
                 boundingSize.height += layoutConstants.text.bubbleInsets.top + layoutConstants.text.bubbleInsets.bottom
                 
-                boundingSize.width += 54.0
+                let canCall = item.context.sharedContext.callManager != nil
+                if canCall {
+                    boundingSize.width += 54.0
+                }
                 
                 return (boundingSize.width, { [weak self] boundingWidth in
                     return (boundingSize, { [weak self] animation, _, _ in
@@ -373,7 +380,8 @@ public class ChatMessageCallBubbleContentNode: ChatMessageBubbleContentNode {
                                 strongSelf.labelNode.isHidden = false
                             }
                             
-                            if let buttonImage = buttonImage {
+                            strongSelf.buttonNode.isHidden = !canCall
+                            if canCall, let buttonImage = buttonImage {
                                 strongSelf.buttonNode.setImage(buttonImage, for: [])
                                 strongSelf.buttonNode.frame = CGRect(origin: CGPoint(x: boundingWidth - buttonImage.size.width - 8.0, y: hasLabelLine ? 15.0 : floorToScreenPixels(titleFrame.midY - buttonImage.size.height / 2.0)), size: buttonImage.size)
                             }
@@ -412,7 +420,7 @@ public class ChatMessageCallBubbleContentNode: ChatMessageBubbleContentNode {
     }
     
     @objc private func callButtonPressed() {
-        if let item = self.item {
+        if let item = self.item, item.context.sharedContext.callManager != nil {
             var isVideo = false
             for media in item.message.media {
                 if let action = media as? TelegramMediaAction, case let .phoneCall(_, _, _, isVideoValue) = action.action {
@@ -427,6 +435,9 @@ public class ChatMessageCallBubbleContentNode: ChatMessageBubbleContentNode {
     }
     
     override public func tapActionAtPoint(_ point: CGPoint, gesture: TapLongTapOrDoubleTapGesture, isEstimating: Bool) -> ChatMessageBubbleContentTapAction {
+        guard self.item?.context.sharedContext.callManager != nil else {
+            return ChatMessageBubbleContentTapAction(content: .none)
+        }
         if self.buttonNode.frame.contains(point) {
             return ChatMessageBubbleContentTapAction(content: .ignore)
         } else if self.bounds.contains(point), let item = self.item {

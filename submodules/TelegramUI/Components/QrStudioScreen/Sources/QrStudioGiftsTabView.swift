@@ -21,14 +21,11 @@ final class QrStudioGiftsTabView: UIView, UIScrollViewDelegate {
     let scrollView = UIScrollView()
     var selected: ((Int64) -> Void)?
     var loadMore: (() -> Void)?
-    var browse: (() -> Void)?
 
     private let emptyView = UIView()
     private let emptySticker = ComponentView<Empty>()
     private let emptyTitleLabel = UILabel()
     private let emptyTextLabel = UILabel()
-    private let browseButton = HighlightTrackingButton()
-    private let browseLabel = UILabel()
 
     private let titleLabel = UILabel()
     private let vibrantHeaders = QrStudioVibrantHeaders()
@@ -87,24 +84,10 @@ final class QrStudioGiftsTabView: UIView, UIScrollViewDelegate {
         self.emptyTextLabel.textAlignment = .center
         self.emptyTextLabel.numberOfLines = 0
         self.emptyView.addSubview(self.emptyTextLabel)
-        self.browseButton.clipsToBounds = true
-        self.browseButton.addSubview(self.browseLabel)
-        self.browseLabel.font = Font.semibold(15.0)
-        self.browseLabel.textColor = .white
-        self.browseButton.addTarget(self, action: #selector(self.browsePressed), for: .touchUpInside)
-        self.browseButton.highligthedChanged = { [weak self] highlighted in
-            self?.browseButton.alpha = highlighted ? 0.7 : 1.0
-        }
-        self.emptyView.addSubview(self.browseButton)
-
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
-    }
-
-    @objc private func browsePressed() {
-        self.browse?()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -200,34 +183,26 @@ final class QrStudioGiftsTabView: UIView, UIScrollViewDelegate {
             environment: {},
             containerSize: CGSize(width: stickerSide, height: stickerSide)
         )
-        var y: CGFloat = 28.0
+        self.emptyTitleLabel.text = strings.QrStudio_Gifts_EmptyTitle
+        self.emptyTitleLabel.textColor = theme.list.itemPrimaryTextColor
+        let labelWidth = max(0.0, size.width - 32.0)
+        let titleHeight = ceil(self.emptyTitleLabel.sizeThatFits(CGSize(width: labelWidth, height: 100.0)).height)
+
+        self.emptyTextLabel.text = strings.QrStudio_Gifts_EmptyText
+        self.emptyTextLabel.textColor = theme.list.itemSecondaryTextColor
+        let textHeight = ceil(self.emptyTextLabel.sizeThatFits(CGSize(width: labelWidth, height: 200.0)).height)
+
+        let contentHeight = stickerSide + 12.0 + titleHeight + 6.0 + textHeight
+        let top = max(28.0, floor((size.height - contentHeight) * 0.5))
         if let stickerView = self.emptySticker.view {
             if stickerView.superview == nil {
                 self.emptyView.addSubview(stickerView)
             }
-            stickerView.frame = CGRect(x: floor((size.width - stickerSide) * 0.5), y: y, width: stickerSide, height: stickerSide)
+            stickerView.frame = CGRect(x: floor((size.width - stickerSide) * 0.5), y: top, width: stickerSide, height: stickerSide)
         }
-        y += stickerSide + 12.0
-
-        self.emptyTitleLabel.text = strings.QrStudio_Gifts_EmptyTitle
-        self.emptyTitleLabel.textColor = theme.list.itemPrimaryTextColor
-        let titleSize = self.emptyTitleLabel.sizeThatFits(CGSize(width: size.width - 32.0, height: 100.0))
-        self.emptyTitleLabel.frame = CGRect(x: 16.0, y: y, width: size.width - 32.0, height: ceil(titleSize.height))
-        y += ceil(titleSize.height) + 6.0
-
-        self.emptyTextLabel.text = strings.QrStudio_Gifts_EmptyText
-        self.emptyTextLabel.textColor = theme.list.itemSecondaryTextColor
-        let textSize = self.emptyTextLabel.sizeThatFits(CGSize(width: size.width - 32.0, height: 200.0))
-        self.emptyTextLabel.frame = CGRect(x: 16.0, y: y, width: size.width - 32.0, height: ceil(textSize.height))
-        y += ceil(textSize.height) + 18.0
-
-        self.browseLabel.text = strings.QrStudio_Gifts_Browse
-        let labelSize = self.browseLabel.sizeThatFits(CGSize(width: size.width, height: 40.0))
-        let buttonWidth = ceil(labelSize.width) + 44.0
-        self.browseButton.backgroundColor = theme.list.itemCheckColors.fillColor
-        self.browseButton.layer.cornerRadius = 20.0
-        self.browseButton.frame = CGRect(x: floor((size.width - buttonWidth) * 0.5), y: y, width: buttonWidth, height: 40.0)
-        self.browseLabel.frame = CGRect(x: 22.0, y: floor((40.0 - ceil(labelSize.height)) * 0.5), width: ceil(labelSize.width), height: ceil(labelSize.height))
+        let titleY = top + stickerSide + 12.0
+        self.emptyTitleLabel.frame = CGRect(x: 16.0, y: titleY, width: labelWidth, height: titleHeight)
+        self.emptyTextLabel.frame = CGRect(x: 16.0, y: titleY + titleHeight + 6.0, width: labelWidth, height: textHeight)
     }
 
     private func updateVisibleItems() {

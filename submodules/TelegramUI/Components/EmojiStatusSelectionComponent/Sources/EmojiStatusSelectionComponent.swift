@@ -19,6 +19,7 @@ import AppBundle
 import GZip
 import EmojiStatusComponent
 import TelegramNotices
+import PresentationDataUtils
 
 private func randomGenericReactionEffect(context: AccountContext) -> Signal<String?, NoError> {
     return context.engine.stickers.loadedStickerPack(reference: .emojiGenericAnimations, forceActualized: false)
@@ -332,6 +333,7 @@ public final class EmojiStatusSelectionController: ViewController {
         private var emojiContentDisposable: Disposable?
         private var emojiContent: EmojiPagerContentComponent?
         private var freezeUpdates: Bool = false
+        private var checkingGiftStatusAvailability = false
         private var scheduledEmojiContentAnimationHint: EmojiPagerContentComponent.ContentAnimation?
         
         private let emojiSearchDisposable = MetaDisposable()
@@ -1395,11 +1397,65 @@ public final class EmojiStatusSelectionController: ViewController {
             return nil
         }
         
+        private func presentGiftStatusUnavailable(_ controller: EmojiStatusSelectionController) {
+            let strings = self.presentationData.strings
+            controller.present(textAlertController(
+                context: self.context,
+                title: strings.PeerInfo_PaneGifts,
+                text: strings.Stars_Transaction_Unsupported_Title,
+                actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})]
+            ), in: .window(.root))
+        }
+
+        private func applyGiftStatus(_ gift: StarGift.UniqueGift, controller: EmojiStatusSelectionController) {
+            guard self.context.isPremium else {
+                self.presentGiftStatusUnavailable(controller)
+                return
+            }
+            guard !self.checkingGiftStatusAvailability else {
+                return
+            }
+            self.checkingGiftStatusAvailability = true
+            let _ = (ApplicationSpecificNotice.getStarGiftWearTips(accountManager: self.context.sharedContext.accountManager)
+            |> take(1)
+            |> deliverOnMainQueue).startStandalone(next: { [weak self, weak controller] count in
+                guard let self else {
+                    return
+                }
+                self.checkingGiftStatusAvailability = false
+                guard let controller, !self.isDismissed, !self.isAnimatingOut, !self.freezeUpdates else {
+                    return
+                }
+                // Do not skip the first-wear preview. Only the existing direct-wear path remains available.
+                guard self.context.isPremium, count >= 3 else {
+                    self.presentGiftStatusUnavailable(controller)
+                    return
+                }
+                self.freezeUpdates = true
+                let _ = (self.context.engine.accountData.setStarGiftStatus(starGift: gift, expirationDate: nil)
+                |> deliverOnMainQueue).startStandalone()
+                controller.dismiss()
+            })
+        }
+
         private func applyItem(groupId: AnyHashable, item: EmojiPagerContentComponent.Item?, isPreview: Bool) {
             guard let controller = self.controller else {
                 return
             }
             
+            if case .statusSelection = controller.mode, let item, let gift = item.itemGift {
+                if isPreview {
+                    guard self.context.isPremium else {
+                        self.presentGiftStatusUnavailable(controller)
+                        return
+                    }
+                } else if self.currentSelection == nil || item.itemFile?.fileId.id != self.currentSelection {
+                    self.applyGiftStatus(gift, controller: controller)
+                    return
+                }
+                // A second tap on the already selected item still clears the status below.
+            }
+
             if isPreview {
                 guard let item = item else {
                     return
@@ -1429,26 +1485,8 @@ public final class EmojiStatusSelectionController: ViewController {
                                 
                 switch controller.mode {
                 case .statusSelection:
-                    if let gift = item?.itemGift {
-                        animateOutToView = false
-                        
-                        let _ = (ApplicationSpecificNotice.getStarGiftWearTips(accountManager: self.context.sharedContext.accountManager)
-                        |> deliverOnMainQueue).start(next: { [weak self] count in
-                            guard let self else {
-                                return
-                            }
-                            if !self.context.isPremium || count < 3, let pushController = controller.pushController {
-                                let controller = self.context.sharedContext.makeGiftWearPreviewScreen(context: self.context, gift: .unique(gift), attributes: nil)
-                                pushController(controller)
-                            } else {
-                                let _ = (self.context.engine.accountData.setStarGiftStatus(starGift: gift, expirationDate: nil)
-                                |> deliverOnMainQueue).start()
-                            }
-                        })
-                    } else {
-                        let _ = (self.context.engine.accountData.setEmojiStatus(file: item?.itemFile?._parse(), expirationDate: nil)
-                        |> deliverOnMainQueue).start()
-                    }
+                    let _ = (self.context.engine.accountData.setEmojiStatus(file: item?.itemFile?._parse(), expirationDate: nil)
+                    |> deliverOnMainQueue).start()
                 case let .backgroundSelection(completion):
                     completion(item?.itemFile?._parse())
                 case let .customStatusSelection(completion):

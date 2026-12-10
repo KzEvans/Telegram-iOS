@@ -43,7 +43,6 @@ private final class StarsTransactionSheetContent: CombinedComponent {
     let openPaidMessageFee: () -> Void
     let copyTransactionId: (String) -> Void
     let updateSubscription: () -> Void
-    let sendGift: (EnginePeer.Id) -> Void
     
     init(
         context: AccountContext,
@@ -55,8 +54,7 @@ private final class StarsTransactionSheetContent: CombinedComponent {
         openAppExamples: @escaping () -> Void,
         openPaidMessageFee: @escaping () -> Void,
         copyTransactionId: @escaping (String) -> Void,
-        updateSubscription: @escaping () -> Void,
-        sendGift: @escaping (EnginePeer.Id) -> Void
+        updateSubscription: @escaping () -> Void
     ) {
         self.context = context
         self.subject = subject
@@ -68,7 +66,6 @@ private final class StarsTransactionSheetContent: CombinedComponent {
         self.openPaidMessageFee = openPaidMessageFee
         self.copyTransactionId = copyTransactionId
         self.updateSubscription = updateSubscription
-        self.sendGift = sendGift
     }
     
     static func ==(lhs: StarsTransactionSheetContent, rhs: StarsTransactionSheetContent) -> Bool {
@@ -974,86 +971,31 @@ private final class StarsTransactionSheetContent: CombinedComponent {
                     title = count.amount < StarsAmount.zero || countIsGeneric ? strings.Stars_Transaction_To : strings.Stars_Transaction_From
                 }
                 
-                var isGiftResale = false
-                if count.amount < StarsAmount.zero, case let .transaction(transaction, _) = subject, transaction.flags.contains(.isStarGiftResale) {
-                    isGiftResale = true
-                }
-                
-                let toComponent: AnyComponent<Empty>
-                if let _ = giftAnimationSubject, !toPeer.isDeleted && !isGiftUpgrade && !isGiftResale {
-                    toComponent = AnyComponent(
-                        HStack([
-                            AnyComponentWithIdentity(
-                                id: AnyHashable(0),
-                                component: AnyComponent(Button(
-                                    content: AnyComponent(
-                                        PeerTableCellComponent(
-                                            context: component.context,
-                                            theme: theme,
-                                            strings: strings,
-                                            peer: toPeer
-                                        )
-                                    ),
-                                    action: {
-                                        if delayedCloseOnOpenPeer {
-                                            component.openPeer(toPeer, false)
-                                            Queue.mainQueue().after(1.0, {
-                                                component.cancel(false)
-                                            })
-                                        } else {
-                                            if let controller = controller() as? StarsTransactionScreen, let navigationController = controller.navigationController, let chatController = navigationController.viewControllers.first(where: { $0 is ChatController }) as? ChatController {
-                                                chatController.playShakeAnimation()
-                                            }
-                                            component.cancel(true)
-                                        }
-                                    }
-                                ))
-                            ),
-                            AnyComponentWithIdentity(
-                                id: AnyHashable(1),
-                                component: AnyComponent(Button(
-                                    content: AnyComponent(ButtonContentComponent(
-                                        context: component.context,
-                                        text: strings.Gift_View_Send,
-                                        color: theme.list.itemAccentColor
-                                    )),
-                                    action: {
-                                        component.sendGift(toPeer.id)
-                                        Queue.mainQueue().after(1.0, {
-                                            component.cancel(false)
-                                        })
-                                    }
-                                ))
+                let toComponent = AnyComponent(
+                    Button(
+                        content: AnyComponent(
+                            PeerTableCellComponent(
+                                context: component.context,
+                                theme: theme,
+                                strings: strings,
+                                peer: toPeer
                             )
-                        ], spacing: 4.0)
-                    )
-                } else {
-                    toComponent = AnyComponent(
-                        Button(
-                            content: AnyComponent(
-                                PeerTableCellComponent(
-                                    context: component.context,
-                                    theme: theme,
-                                    strings: strings,
-                                    peer: toPeer
-                                )
-                            ),
-                            action: {
-                                if delayedCloseOnOpenPeer {
-                                    component.openPeer(toPeer, false)
-                                    Queue.mainQueue().after(1.0, {
-                                        component.cancel(false)
-                                    })
-                                } else {
-                                    if let controller = controller() as? StarsTransactionScreen, let navigationController = controller.navigationController, let chatController = navigationController.viewControllers.first(where: { $0 is ChatController }) as? ChatController {
-                                        chatController.playShakeAnimation()
-                                    }
-                                    component.cancel(true)
+                        ),
+                        action: {
+                            if delayedCloseOnOpenPeer {
+                                component.openPeer(toPeer, false)
+                                Queue.mainQueue().after(1.0, {
+                                    component.cancel(false)
+                                })
+                            } else {
+                                if let controller = controller() as? StarsTransactionScreen, let navigationController = controller.navigationController, let chatController = navigationController.viewControllers.first(where: { $0 is ChatController }) as? ChatController {
+                                    chatController.playShakeAnimation()
                                 }
+                                component.cancel(true)
                             }
-                        )
+                        }
                     )
-                }
+                )
                 tableItems.append(.init(
                     id: "to",
                     title: title,
@@ -1736,7 +1678,6 @@ private final class StarsTransactionSheetComponent: CombinedComponent {
     let openPaidMessageFee: () -> Void
     let copyTransactionId: (String) -> Void
     let updateSubscription: () -> Void
-    let sendGift: (EnginePeer.Id) -> Void
     
     init(
         context: AccountContext,
@@ -1747,8 +1688,7 @@ private final class StarsTransactionSheetComponent: CombinedComponent {
         openAppExamples: @escaping () -> Void,
         openPaidMessageFee: @escaping () -> Void,
         copyTransactionId: @escaping (String) -> Void,
-        updateSubscription: @escaping () -> Void,
-        sendGift: @escaping (EnginePeer.Id) -> Void
+        updateSubscription: @escaping () -> Void
     ) {
         self.context = context
         self.subject = subject
@@ -1759,7 +1699,6 @@ private final class StarsTransactionSheetComponent: CombinedComponent {
         self.openPaidMessageFee = openPaidMessageFee
         self.copyTransactionId = copyTransactionId
         self.updateSubscription = updateSubscription
-        self.sendGift = sendGift
     }
     
     static func ==(lhs: StarsTransactionSheetComponent, rhs: StarsTransactionSheetComponent) -> Bool {
@@ -1805,8 +1744,7 @@ private final class StarsTransactionSheetComponent: CombinedComponent {
                         openAppExamples: context.component.openAppExamples,
                         openPaidMessageFee: context.component.openPaidMessageFee,
                         copyTransactionId: context.component.copyTransactionId,
-                        updateSubscription: context.component.updateSubscription,
-                        sendGift: context.component.sendGift
+                        updateSubscription: context.component.updateSubscription
                     )),
                     style: .glass,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
@@ -1913,7 +1851,6 @@ public class StarsTransactionScreen: ViewControllerComponentContainer {
         var openPaidMessageFeeImpl: (() -> Void)?
         var copyTransactionIdImpl: ((String) -> Void)?
         var updateSubscriptionImpl: (() -> Void)?
-        var sendGiftImpl: ((EnginePeer.Id) -> Void)?
         
         super.init(
             context: context,
@@ -1940,9 +1877,6 @@ public class StarsTransactionScreen: ViewControllerComponentContainer {
                 },
                 updateSubscription: {
                     updateSubscriptionImpl?()
-                },
-                sendGift: { peerId in
-                    sendGiftImpl?(peerId)
                 }
             ),
             navigationBarAppearance: .none,
@@ -2110,19 +2044,6 @@ public class StarsTransactionScreen: ViewControllerComponentContainer {
                     navigationController.presentOverlay(controller: controller)
                 }
             }
-        }
-        
-        sendGiftImpl = { [weak self] peerId in
-            guard let self else {
-                return
-            }
-            let _ = (context.engine.payments.premiumGiftCodeOptions(peerId: nil, onlyCached: true)
-            |> filter { !$0.isEmpty }
-            |> deliverOnMainQueue).start(next: { giftOptions in
-                let premiumOptions = giftOptions.filter { $0.users == 1 }.map { CachedPremiumGiftOption(months: $0.months, currency: $0.currency, amount: $0.amount, botUrl: "", storeProductId: $0.storeProductId) }
-                let controller = context.sharedContext.makeGiftOptionsController(context: context, peerId: peerId, premiumOptions: premiumOptions, hasBirthday: false, completion: nil)
-                self.push(controller)
-            })
         }
     }
     
@@ -2415,93 +2336,4 @@ private func generateCloseButtonImage(backgroundColor: UIColor, foregroundColor:
         context.addLine(to: CGPoint(x: 10.0, y: 20.0))
         context.strokePath()
     })
-}
-
-private final class ButtonContentComponent: Component {
-    let context: AccountContext
-    let text: String
-    let color: UIColor
-    
-    public init(
-        context: AccountContext,
-        text: String,
-        color: UIColor
-    ) {
-        self.context = context
-        self.text = text
-        self.color = color
-    }
-
-    public static func ==(lhs: ButtonContentComponent, rhs: ButtonContentComponent) -> Bool {
-        if lhs.context !== rhs.context {
-            return false
-        }
-        if lhs.text != rhs.text {
-            return false
-        }
-        if lhs.color != rhs.color {
-            return false
-        }
-        return true
-    }
-
-    public final class View: UIView {
-        private var component: ButtonContentComponent?
-        private weak var componentState: EmptyComponentState?
-        
-        private let backgroundLayer = SimpleLayer()
-        private let title = ComponentView<Empty>()
-                
-        override init(frame: CGRect) {
-            super.init(frame: frame)
-            
-            self.layer.addSublayer(self.backgroundLayer)
-            self.backgroundLayer.masksToBounds = true
-        }
-        
-        required init?(coder: NSCoder) {
-            fatalError("init(coder:) has not been implemented")
-        }
-        
-        func update(component: ButtonContentComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
-            self.component = component
-            self.componentState = state
-                        
-            let attributedText = NSAttributedString(string: component.text, font: Font.regular(11.0), textColor: component.color)
-            let titleSize = self.title.update(
-                transition: transition,
-                component: AnyComponent(
-                    MultilineTextComponent(text: .plain(attributedText))
-                ),
-                environment: {},
-                containerSize: availableSize
-            )
-            
-            let padding: CGFloat = 6.0
-            let size = CGSize(width: titleSize.width + padding * 2.0, height: 18.0)
-                        
-            let titleFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - titleSize.width) / 2.0), y: floorToScreenPixels((size.height - titleSize.height) / 2.0)), size: titleSize)
-            if let titleView = self.title.view {
-                if titleView.superview == nil {
-                    self.addSubview(titleView)
-                }
-                transition.setFrame(view: titleView, frame: titleFrame)
-            }
-            
-            let backgroundColor = component.color.withAlphaComponent(0.1)
-            self.backgroundLayer.backgroundColor = backgroundColor.cgColor
-            transition.setFrame(layer: self.backgroundLayer, frame: CGRect(origin: .zero, size: size))
-            self.backgroundLayer.cornerRadius = size.height / 2.0
-                        
-            return size
-        }
-    }
-
-    public func makeView() -> View {
-        return View(frame: CGRect())
-    }
-
-    public func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
-        return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
-    }
 }

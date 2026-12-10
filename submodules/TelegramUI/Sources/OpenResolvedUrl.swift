@@ -553,8 +553,16 @@ func openResolvedUrlImpl(
                     present(joinLinkPreviewController, nil)
                 }
             }
-        case .joinCall:
-            break
+        case .joinCall, .joinVoiceChat:
+            dismissInput()
+            progress?.set(.single(false))
+            present(textAlertController(
+                context: context,
+                updatedPresentationData: updatedPresentationData,
+                title: presentationData.strings.Call_ConnectionErrorTitle,
+                text: presentationData.strings.Stars_Transaction_Unsupported_Title,
+                actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]
+            ), nil)
         case let .localization(identifier):
             dismissInput()
             presentLanguageLinkPreview(context: context, identifier: identifier, present: { controller in
@@ -1143,8 +1151,6 @@ func openResolvedUrlImpl(
                     navigationController.pushViewController(controller, animated: true)
                 }
             }
-        case .joinVoiceChat:
-            break
         case .importStickers:
             dismissInput()
             if let navigationController = navigationController, let data = UIPasteboard.general.data(forPasteboardType: "org.telegram.third-party.stickerset"), let stickerPack = ImportStickerPack(data: data), !stickerPack.stickers.isEmpty {
