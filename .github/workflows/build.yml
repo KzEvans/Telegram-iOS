@@ -1,7 +1,8 @@
-name: Unsigned iOS build
+name: Review fixes iPhone Release verification
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [ci/check-review-cleanup-75d5b8c]
 
 permissions:
   contents: read
@@ -85,9 +86,3 @@ jobs:
           grep -Eq '^[[:space:]]*platform[[:space:]]+IOS$' "$stage/platform.txt"
           ditto -c -k --norsrc --keepParent "$stage/Payload" "$RUNNER_TEMP/Telegram-unsigned.ipa"
           unzip -tq "$RUNNER_TEMP/Telegram-unsigned.ipa"
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Telegram-unsigned
-          path: ${{ runner.temp }}/Telegram-unsigned.ipa
-          if-no-files-found: error
