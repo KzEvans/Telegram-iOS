@@ -1429,11 +1429,10 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
             return
         }
         
-        let previewController = GiftContextPreviewController(context: self.context, gift: gift)
         let contextController = makeContextController(
             context: self.context,
             presentationData: currentParams.presentationData,
-            source: .controller(ContextControllerContentSourceImpl(controller: previewController, sourceView: view)),
+            source: .reference(GiftsReferenceContentSource(sourceView: view)),
             items: .single(ContextController.Items(content: .list(items))), gesture: gesture
         )
         self.parentController?.presentInGlobalOverlay(contextController)
@@ -1544,33 +1543,18 @@ private func cancelContextGestures(view: UIView) {
     }
 }
 
-private final class ContextControllerContentSourceImpl: ContextControllerContentSource {
-    let controller: ViewController
-    weak var sourceView: UIView?
-    
-    let navigationController: NavigationController? = nil
-    
-    let passthroughTouches: Bool = false
-    
-    init(controller: ViewController, sourceView: UIView?) {
-        self.controller = controller
+private final class GiftsReferenceContentSource: ContextReferenceContentSource {
+    private weak var sourceView: UIView?
+
+    init(sourceView: UIView) {
         self.sourceView = sourceView
     }
-    
-    func transitionInfo() -> ContextControllerTakeControllerInfo? {
-        let sourceView = self.sourceView
-        
-        return ContextControllerTakeControllerInfo(contentAreaInScreenSpace: CGRect(origin: CGPoint(), size: CGSize(width: 10.0, height: 10.0)), sourceNode: { [weak sourceView] in
-            if let sourceView {
-                return (sourceView, sourceView.bounds)
-            } else {
-                return nil
-            }
-        })
-    }
-    
-    func animatedIn() {
-        self.controller.didAppearInContextPreview()
+
+    func transitionInfo() -> ContextControllerReferenceViewInfo? {
+        guard let sourceView = self.sourceView else {
+            return nil
+        }
+        return ContextControllerReferenceViewInfo(referenceView: sourceView, contentAreaInScreenSpace: mainWindowScreenBounds)
     }
 }
 
