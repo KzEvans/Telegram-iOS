@@ -1,7 +1,8 @@
-name: Unsigned iOS build
+name: Upload validated unsigned IPA
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [ci/ipa-artifact-3219e4a]
 
 permissions:
   contents: read
