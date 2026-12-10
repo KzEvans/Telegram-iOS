@@ -2,7 +2,7 @@ name: Unsigned iOS build
 
 on:
   push:
-    branches: [codex/hashtag-media-fullscreen]
+    branches: [ci/ipa-build-49582c7]
   workflow_dispatch:
 
 permissions:
