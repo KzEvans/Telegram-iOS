@@ -1,8 +1,8 @@
-name: Unsigned iOS build
+name: Feature branch iPhone release verification
 
 on:
   push:
-    branches: [codex/hashtag-media-fullscreen]
+    branches: [ci/check-feature-release-f25d7a2]
   workflow_dispatch:
 
 permissions:
@@ -65,9 +65,3 @@ jobs:
           grep -Eq 'platform +IOS$' "$stage/platform.txt"
           ditto -c -k --keepParent "$stage/Payload" "$RUNNER_TEMP/Telegram-unsigned.ipa"
           unzip -tq "$RUNNER_TEMP/Telegram-unsigned.ipa"
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Telegram-unsigned
-          path: ${{ runner.temp }}/Telegram-unsigned.ipa
-          if-no-files-found: error
