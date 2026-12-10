@@ -157,7 +157,8 @@ ios_application(
 swift_library(
     name = "WidgetHarnessTestsLib",
     testonly = True,
-    srcs = glob(["Tests/**/*.swift"]),
+    # This fork does not build the widget wallet integration used by these tests.
+    srcs = glob(["Tests/**/*.swift"], exclude = ["Tests/WidgetHarnessWalletTests.swift"]),
     deps = [
         ":WidgetHarnessLib",
         "//Tests/ComposerHarness:HarnessAppContext",
