@@ -8,9 +8,10 @@ from pathlib import Path
 def derive(source: Path, destination: Path) -> None:
     with source.open(encoding="utf-8") as f:
         config = json.load(f)
-    if not isinstance(config, dict) or config.get("enable_icloud") is not True:
-        raise ValueError("expected enable_icloud: true in the source configuration")
-    config["enable_icloud"] = False
+    for capability in ("enable_icloud", "enable_siri"):
+        if not isinstance(config, dict) or config.get(capability) is not True:
+            raise ValueError(f"expected {capability}: true in the source configuration")
+        config[capability] = False
     # Exclusive creation also refuses aliases (symlink or hard link) of the input.
     with destination.open("x", encoding="utf-8") as f:
         json.dump(config, f, indent=2)
