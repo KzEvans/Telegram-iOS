@@ -1892,14 +1892,6 @@ final class ProfileScreenComponent: Component {
                 self.core.musicIslandView = newValue
             }
         }
-        private var balancePillView: ProfileHeaderPillView? {
-            get {
-                return self.core.balancePillView
-            }
-            set {
-                self.core.balancePillView = newValue
-            }
-        }
         private var departingMusicIslandView: ProfileMusicIslandView? {
             get {
                 return self.core.departingMusicIslandView
@@ -3209,11 +3201,6 @@ final class ProfileScreenComponent: Component {
             } else {
                 self.musicIslandView?.isHidden = false
             }
-            if isEditing, let balancePill = self.balancePillView {
-                balancePill.isHidden = !self.isFadingOut(balancePill)
-            } else {
-                self.balancePillView?.isHidden = false
-            }
             self.personalChannelCardView?.isHidden = isEditing
         }
 
@@ -3680,9 +3667,6 @@ final class ProfileScreenComponent: Component {
             var views: [UIView] = [self.buttonsView, self.paneHostNode.view]
             if let island = self.musicIslandView {
                 views.append(island)
-            }
-            if let balancePill = self.balancePillView {
-                views.append(balancePill)
             }
             if let paneContainer = self.paneContainer {
                 views.append(paneContainer.view)
@@ -4912,9 +4896,6 @@ final class ProfileScreenComponent: Component {
             // The music island rides the page as today's strip did (P §3.1), and the balance under it with it.
             if let island = self.musicIslandView, !island.isHidden {
                 pageViews.append(island)
-            }
-            if let balancePill = self.balancePillView, !balancePill.isHidden {
-                pageViews.append(balancePill)
             }
             var listViews: [UIView] = []
             var ridingViews: [UIView] = Array(self.leadingCardViews.values)

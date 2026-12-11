@@ -26,8 +26,6 @@ import ICloudResources
 import PhoneNumberFormat
 import ChatEntityKeyboardInputNode
 import PremiumUI
-import PremiumGiftAttachmentScreen
-import TelegramCallsUI
 import AutomaticBusinessMessageSetupScreen
 import MediaEditorScreen
 import CameraScreen
@@ -41,8 +39,6 @@ import RichTextAttachmentScreen
 import RichTextEditorMessageConversion
 import ChatRichTextEditorComposer
 import Postbox
-import WalletContext
-import WalletSendScreen
 import ChatMediaEditorScreen
 import ChatMediaSend
 import BrowserUI
@@ -292,15 +288,6 @@ extension ChatControllerImpl {
                 isScheduledMessages = true
             }
 
-            switch subject {
-            case .default, .gift:
-                if WalletConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).isAvailable, !isScheduledMessages, banSendText == nil, let user = self.presentationInterfaceState.renderedPeer?.peer as? TelegramUser, user.id != self.context.account.peerId, !user.isDeleted, !isServicePeer(user), user.botInfo == nil, !user.flags.contains(.isSupport), let fileIndex = availableButtons.firstIndex(of: .file) {
-                    availableButtons.insert(.money, at: fileIndex + 1)
-                }
-            case .edit, .bot:
-                break
-            }
-
             var isPaidMessages = false
             if let _ = self.presentationInterfaceState.sendPaidMessageStars {
                 isPaidMessages = true
@@ -391,26 +378,6 @@ extension ChatControllerImpl {
                 return entry ?? GeneratedMediaStoreSettings.defaultSettings
             }
             
-            let premiumConfiguration = PremiumConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 })
-            let premiumGiftOptions: [CachedPremiumGiftOption]
-            
-            var showPremiumGift = false
-            if !premiumConfiguration.isPremiumDisabled && self.presentationInterfaceState.disallowedGifts != TelegramDisallowedGifts.All {
-                if self.presentationInterfaceState.alwaysShowGiftButton {
-                    showPremiumGift = true
-                } else if self.presentationInterfaceState.hasBirthdayToday {
-                    showPremiumGift = true
-                } else if premiumConfiguration.showPremiumGiftInAttachMenu || premiumConfiguration.showPremiumGiftInTextField {
-                    showPremiumGift = true
-                }
-            }
-            
-            if let peer = self.presentationInterfaceState.renderedPeer?.peer, showPremiumGift, let user = peer as? TelegramUser, !user.isDeleted && user.botInfo == nil && !user.flags.contains(.isSupport) {
-                premiumGiftOptions = self.presentationInterfaceState.premiumGiftOptions
-            } else {
-                premiumGiftOptions = []
-            }
-            
             let _ = combineLatest(queue: Queue.mainQueue(), buttons, dataSettings).startStandalone(next: { [weak self] buttonsAndInitialButton, dataSettings in
                 guard let strongSelf = self else {
                     return
@@ -418,9 +385,6 @@ extension ChatControllerImpl {
                 
                 var (buttons, allButtons, initialButton) = buttonsAndInitialButton
                 if !isEditingMessage {
-                    if !premiumGiftOptions.isEmpty {
-                        buttons.insert(.gift, at: 1)
-                    }
                     let firstBotIndex = buttons.firstIndex(where: { button in
                         if case .app = button {
                             return true
@@ -634,38 +598,7 @@ extension ChatControllerImpl {
                         }
                         return true
                     case .money:
-                        guard let peer = strongSelf.presentationInterfaceState.renderedPeer?.peer.flatMap(EnginePeer.init) else {
-                            return true
-                        }
-                        guard let walletContext = strongSelf.context.walletContext else {
-                            return true
-                        }
-                        var acceptedTransferAnimation = false
-                        let controller = WalletSendScreen(
-                            context: strongSelf.context,
-                            updatedPresentationData: strongSelf.updatedPresentationData,
-                            useDefaultAccent: false,
-                            peer: peer,
-                            walletContext: walletContext,
-                            allowOpenRecipientChat: false,
-                            transferAnimation: { [weak self] id, source in
-                                guard let self else { return false }
-                                acceptedTransferAnimation = self.walletTransferAnimationCoordinator().receive(id: id, source: source)
-                                return acceptedTransferAnimation
-                            },
-                            completed: { [weak self, weak attachmentController] in
-                                attachmentController?.attachmentButton = nil
-                                if !acceptedTransferAnimation {
-                                    self?.scrollToEndOfHistory()
-                                }
-                            }
-                        )
-                        controller.transferAnimationWillStart = { [weak self] id in
-                            self?.walletTransferAnimationCoordinator().prepare(id: id)
-                        }
-                        completion(controller, controller.mediaPickerContext)
-                        strongSelf.controllerNavigationDisposable.set(nil)
-                        return true
+                        return false
                     case .audio:
                         strongSelf.controllerNavigationDisposable.set(nil)
                         let existingController = currentAudioController.with { $0 }
@@ -1000,23 +933,7 @@ extension ChatControllerImpl {
                             return false
                         }
                     case .gift:
-                        if let peer = strongSelf.presentationInterfaceState.renderedPeer?.peer, let starsContext = context.starsContext {
-                            let premiumGiftOptions = strongSelf.presentationInterfaceState.premiumGiftOptions
-                            if !premiumGiftOptions.isEmpty {
-                                let controller = PremiumGiftAttachmentScreen(context: context, starsContext: starsContext, peerId: peer.id, premiumOptions: premiumGiftOptions, hasBirthday: strongSelf.presentationInterfaceState.hasBirthdayToday, completion: { [weak self] in
-                                    guard let self else {
-                                        return
-                                    }
-                                    self.hintPlayNextOutgoingGift()
-                                    self.attachmentController?.dismiss(animated: true)
-                                })
-                                completion(controller, controller.mediaPickerContext)
-                                strongSelf.controllerNavigationDisposable.set(nil)
-                                
-                                let _ = ApplicationSpecificNotice.incrementDismissedPremiumGiftSuggestion(accountManager: context.sharedContext.accountManager, peerId: peer.id, timestamp: Int32(Date().timeIntervalSince1970)).startStandalone()
-                            }
-                        }
-                        return true
+                        return false
                     case let .app(bot):
                         if let peer = strongSelf.presentationInterfaceState.renderedPeer?.peer {
                             var payload: String?
@@ -2140,12 +2057,6 @@ extension ChatControllerImpl {
             var enablePhoto = true
             var enableVideo = true
 
-            var hasActiveCall = false
-            if let callManager = strongSelf.context.sharedContext.callManager as? PresentationCallManagerImpl, callManager.hasActiveCall {
-                hasActiveCall = true
-                enableVideo = false
-            }
-
             var bannedSendPhotos: (Int32, Bool)?
             var bannedSendVideos: (Int32, Bool)?
 
@@ -2198,9 +2109,9 @@ extension ChatControllerImpl {
             }
 
             if opensChatCamera {
-                guard let modes = chatCameraModes(isPhotoBanned: bannedSendPhotos != nil, isVideoBanned: bannedSendVideos != nil, hasActiveCall: hasActiveCall) else {
+                guard let modes = chatCameraModes(isPhotoBanned: bannedSendPhotos != nil, isVideoBanned: bannedSendVideos != nil, hasActiveCall: false) else {
                     cameraHolder?.restore()
-                    strongSelf.presentChatCameraUnavailableAlert(hasActiveCall: hasActiveCall)
+                    strongSelf.presentChatCameraUnavailableAlert()
                     return
                 }
                 let options = chatCameraSessionOptions(entry: entry, isEditingMessage: isEditingMessage)
@@ -2287,11 +2198,10 @@ extension ChatControllerImpl {
         })
     }
 
-    private func presentChatCameraUnavailableAlert(hasActiveCall: Bool) {
+    private func presentChatCameraUnavailableAlert() {
         let strings = self.presentationData.strings
-        let title: String? = hasActiveCall ? strings.Call_CallInProgressTitle : nil
         let text = self.restrictedSendingContentsText()
-        self.present(textAlertController(context: self.context, updatedPresentationData: self.updatedPresentationData, title: title, text: text, actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})]), in: .window(.root))
+        self.present(textAlertController(context: self.context, updatedPresentationData: self.updatedPresentationData, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})]), in: .window(.root))
     }
 
     private func presentAttachmentChatCamera(cameraHolder: CameraHolder?, peer: EnginePeer?, isEditingMessage: Bool, mediaGrouping: Bool, params: ChatCameraParams, inputText: NSAttributedString, hasSchedule: Bool) {

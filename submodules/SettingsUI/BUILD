@@ -23,7 +23,6 @@ swift_library(
         "//submodules/AlertUI:AlertUI",
         "//submodules/PresentationDataUtils:PresentationDataUtils",
         "//submodules/AvatarNode:AvatarNode",
-        "//submodules/CallListUI:CallListUI",
         "//submodules/ChatListSearchItemHeader:ChatListSearchItemHeader",
         "//submodules/ChatListUI:ChatListUI",
         "//submodules/ContactsPeerItem:ContactsPeerItem",
@@ -65,7 +64,6 @@ swift_library(
         "//submodules/TelegramUIPreferences:TelegramUIPreferences",
         "//submodules/TelegramStringFormatting:TelegramStringFormatting",
         "//submodules/TelegramNotices:TelegramNotices",
-        "//submodules/TelegramCallsUI:TelegramCallsUI",
         "//submodules/TextFormat:TextFormat",
         "//submodules/MediaPlayer:UniversalMediaPlayer",
         "//submodules/UrlEscaping:UrlEscaping",
@@ -150,7 +148,6 @@ swift_library(
         "//submodules/TelegramUI/Components/ListActionItemComponent",
         "//submodules/Utils/DeviceModel",
         "//submodules/PasscodeCore",
-        "//submodules/WalletContext",
     ],
     visibility = [
         "//visibility:public",

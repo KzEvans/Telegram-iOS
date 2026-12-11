@@ -62,7 +62,7 @@ final class NewsForYouFeedBinding {
         self.context = context
         // Held until News is first shown (`releaseRequests()`): loading News sends nothing.
         self.feed = context.engine.feed.forYouFeedContext(requestsHeld: true)
-        self.ads = NewsFeedAdsModel(engine: context.engine, feed: .forYou)
+        self.ads = NewsFeedAdsModel()
         let engine = context.engine
         let state = self.feed.state
         let ids = state
@@ -113,9 +113,6 @@ final class NewsForYouFeedBinding {
         })
         // An ad arriving in a slot on screen goes in without moving what is above it (the pass that keeps what is on
         // screen, as an open's refresh's).
-        self.ads.updated = { [weak self] in
-            self?.updated?(true)
-        }
         self.interestsDisposable = (engine.feed.interestCategories()
         |> deliverOnMainQueue).start(next: { [weak self] interests in
             guard let self else {
@@ -137,7 +134,6 @@ final class NewsForYouFeedBinding {
     /// News is shown for the first time: the feed's held requests go out, and the interests are fetched.
     func releaseRequests() {
         self.feed.releaseRequests()
-        self.ads.releaseRequests()
         self.interestsRefreshDisposable.set(self.context.engine.feed.refreshInterestCategories().start())
     }
 
@@ -209,7 +205,6 @@ final class NewsForYouFeedBinding {
         self.feed.refresh()
         // The reload shows the feed anew: its ads are asked for again, and none keeps a post.
         self.ads.clearShown()
-        self.ads.refresh()
         self.updated?(false)
         // Offline the request waits for the connection instead of failing: give the rows back meanwhile (a late
         // batch still lands on top).
@@ -299,7 +294,6 @@ final class NewsForYouFeedBinding {
             // Before the request: it pushes its running state at once.
             self.openRefresh = (newsForYouPostKeys(state.items), false)
             self.feed.refresh()
-            self.ads.refresh()
         }
     }
 
@@ -317,7 +311,6 @@ final class NewsForYouFeedBinding {
         self.pullRefresh = (knownKeys, state.isRefreshing)
         self.holdingSnapshot = state.items
         self.feed.refresh()
-        self.ads.refresh()
     }
 
     /// The rows on screen: the New posts pill's posts there and below are seen (`NewsForYouNewPosts`).

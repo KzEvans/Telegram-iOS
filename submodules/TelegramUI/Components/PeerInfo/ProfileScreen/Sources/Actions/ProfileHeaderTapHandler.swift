@@ -5,11 +5,9 @@ import SwiftSignalKit
 import TelegramCore
 import AccountContext
 import PremiumUI
-import GiftViewScreen
 import ProfileLevelInfoScreen
 import ProfileModel
-import PeerWalletScreen
-import WalletSendScreen
+import PresentationDataUtils
 
 /// The header's taps (report I §6): the level badge's sheet, the name badge's Premium intro (an emoji status's with its
 /// pack) and a collectible status's gift. Ported from today's header actions, `displayPremiumIntro` and
@@ -27,12 +25,6 @@ final class ProfileHeaderTapHandler: ProfileActionHandler {
         switch action {
         case .openHiddenStatusIntro:
             self.openHiddenStatusIntro()
-        case .openWallet:
-            var sourceView: UIView?
-            if case let .row(_, view) = source {
-                sourceView = view
-            }
-            self.openWallet(sourceView: sourceView)
         case .openLevelInfo:
             self.openLevelInfo()
         case let .openPremiumIntro(emojiStatusFileId, overPhoto):
@@ -41,8 +33,16 @@ final class ProfileHeaderTapHandler: ProfileActionHandler {
                 sourceView = view
             }
             self.openPremiumIntro(emojiStatusFileId: emojiStatusFileId, overPhoto: overPhoto, sourceView: sourceView)
-        case let .openUniqueGift(slug):
-            self.openUniqueGift(slug: slug)
+        case .openUniqueGift:
+            let environment = self.environment
+            let strings = environment.presentationData.strings
+            environment.present(textAlertController(
+                context: environment.context,
+                updatedPresentationData: environment.updatedPresentationData,
+                title: strings.PeerInfo_PaneGifts,
+                text: strings.Gift_View_UnavailableTitle,
+                actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})]
+            ))
         default:
             return false
         }
@@ -56,32 +56,6 @@ final class ProfileHeaderTapHandler: ProfileActionHandler {
             return
         }
         environment.push(environment.context.sharedContext.makePremiumPrivacyControllerController(context: environment.context, subject: .presence, peerId: peer.id))
-    }
-
-    /// Balance: the user's wallet, animating in from the pill; its Send opens the wallet's send screen, as today's.
-    private func openWallet(sourceView: UIView?) {
-        let environment = self.environment
-        let context = environment.context
-        guard let peer = environment.userPeer else {
-            return
-        }
-        let card = (environment.data?.cachedData as? CachedUserData)?.walletCard
-        let screen = PeerWalletScreen(context: context, updatedPresentationData: environment.updatedPresentationData, peer: peer, card: card, sourceView: sourceView, sendMoney: { [weak environment] peerWalletScreen in
-            guard let environment, let walletContext = context.walletContext else {
-                return
-            }
-            let sendController = WalletSendScreen(context: context, updatedPresentationData: environment.updatedPresentationData, useDefaultAccent: false, peer: peer, walletContext: walletContext, allowOpenRecipientChat: false, completed: { [weak environment] in
-                guard let navigationController = environment?.navigationController else {
-                    return
-                }
-                context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer), keepStack: .default, useExisting: true, completion: { chatController in
-                    chatController.scrollToEndOfHistory()
-                }))
-            })
-            sendController.navigationPresentation = .modal
-            peerWalletScreen.openScreen(sendController)
-        })
-        environment.push(screen)
     }
 
     private func openLevelInfo() {
@@ -143,56 +117,4 @@ final class ProfileHeaderTapHandler: ProfileActionHandler {
         })
     }
 
-    /// The gift from the profile's gifts, else its t.me/nft page.
-    private func openUniqueGift(slug: String) {
-        let environment = self.environment
-        let context = environment.context
-        guard let peerId = environment.peerId(for: .user) else {
-            return
-        }
-        if let profileGifts = environment.data?.profileGiftsContext, let state = profileGifts.currentState {
-            for gift in state.gifts {
-                guard case let .unique(uniqueGift) = gift.gift, uniqueGift.slug == slug else {
-                    continue
-                }
-                let giftController = GiftViewScreen(
-                    context: context,
-                    subject: .profileGift(peerId, gift),
-                    profileGiftsContext: profileGifts,
-                    updateSavedToProfile: { [weak profileGifts] reference, added in
-                        profileGifts?.updateStarGiftAddedToProfile(reference: reference, added: added)
-                    },
-                    convertToStars: { [weak profileGifts] reference in
-                        profileGifts?.convertStarGift(reference: reference)
-                    },
-                    dropOriginalDetails: { [weak profileGifts] reference in
-                        return profileGifts?.dropOriginalDetails(reference: reference) ?? .complete()
-                    },
-                    transferGift: { [weak profileGifts] prepaid, reference, peerId in
-                        return profileGifts?.transferStarGift(prepaid: prepaid, reference: reference, peerId: peerId) ?? .complete()
-                    },
-                    upgradeGift: { [weak profileGifts] formId, reference, keepOriginalInfo in
-                        return profileGifts?.upgradeStarGift(formId: formId, reference: reference, keepOriginalInfo: keepOriginalInfo) ?? .never()
-                    },
-                    buyGift: { [weak profileGifts] slug, peerId, price, hideName, text, entities in
-                        return profileGifts?.buyStarGift(slug: slug, peerId: peerId, price: price, hideName: hideName, text: text, entities: entities) ?? .never()
-                    },
-                    shareStory: { [weak environment] uniqueGift in
-                        // The screen presenting: the profile, or another host (Settings v2).
-                        guard let environment, let controller = environment.viewController else {
-                            return
-                        }
-                        Queue.mainQueue().after(0.15) {
-                            controller.push(context.sharedContext.makeStorySharingScreen(context: context, subject: .gift(uniqueGift), parentController: controller))
-                        }
-                    }
-                )
-                environment.push(giftController)
-                return
-            }
-        }
-        context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: "https://t.me/nft/\(slug)", forceExternal: false, presentationData: environment.presentationData, navigationController: environment.navigationController, dismissInput: { [weak environment] in
-            environment?.viewController?.view.endEditing(true)
-        })
-    }
 }

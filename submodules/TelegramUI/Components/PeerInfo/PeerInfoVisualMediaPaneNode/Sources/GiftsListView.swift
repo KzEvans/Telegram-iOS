@@ -20,7 +20,6 @@ import Markdown
 import PeerInfoPaneNode
 import GiftItemComponent
 import PlainButtonComponent
-import GiftViewScreen
 import SolidRoundedButtonNode
 import UndoUI
 import LottieComponent
@@ -675,116 +674,6 @@ final class GiftsListView: UIView {
                                             self.reorderedReferences = reorderedReferences
                                         }
                                     }
-                                } else {
-                                    let allSubjects: [GiftViewScreen.Subject] = (self.starsProducts ?? []).map { .profileGift(self.peerId, $0) }
-                                    let index = self.starsProducts?.firstIndex(where: { $0 == product }) ?? 0
-                                    
-                                    var dismissImpl: (() -> Void)?
-                                    let controller = GiftViewScreen(
-                                        context: self.context,
-                                        subject: .profileGift(self.peerId, product),
-                                        allSubjects: allSubjects,
-                                        index: index,
-                                        allSubjectsUpdates: self.profileGifts.state
-                                        |> map { [peerId = self.peerId] state -> [GiftViewScreen.Subject] in
-                                            return state.filteredGifts.map { .profileGift(peerId, $0) }
-                                        },
-                                        loadMoreSubjects: { [weak self] in
-                                            self?.profileGifts.loadMore()
-                                        },
-                                        profileGiftsContext: self.profileGifts,
-                                        updateSavedToProfile: { [weak self] reference, added in
-                                            guard let self else {
-                                                return
-                                            }
-                                            self.profileGifts.updateStarGiftAddedToProfile(reference: reference, added: added)
-                                        },
-                                        convertToStars: { [weak self] reference in
-                                            guard let self else {
-                                                return
-                                            }
-                                            self.profileGifts.convertStarGift(reference: reference)
-                                        },
-                                        deleteGift: { [weak self] reference in
-                                            guard let self else {
-                                                return
-                                            }
-                                            self.deletedReferences.insert(reference)
-                                            self.profileGifts.deleteStarGift(reference: reference)
-                                        },
-                                        dropOriginalDetails: { [weak self] reference in
-                                            guard let self else {
-                                                return .complete()
-                                            }
-                                            return self.profileGifts.dropOriginalDetails(reference: reference)
-                                        },
-                                        transferGift: { [weak self] prepaid, reference, peerId in
-                                            guard let self else {
-                                                return .complete()
-                                            }
-                                            return self.profileGifts.transferStarGift(prepaid: prepaid, reference: reference, peerId: peerId)
-                                        },
-                                        upgradeGift: { [weak self] formId, reference, keepOriginalInfo in
-                                            guard let self else {
-                                                return .never()
-                                            }
-                                            return self.profileGifts.upgradeStarGift(formId: formId, reference: reference, keepOriginalInfo: keepOriginalInfo)
-                                        },
-                                        buyGift: { [weak self] slug, peerId, price, hideName, text, entities in
-                                            guard let self else {
-                                                return .never()
-                                            }
-                                            return self.profileGifts.buyStarGift(slug: slug, peerId: peerId, price: price, hideName: hideName, text: text, entities: entities)
-                                        },
-                                        updateResellStars: { [weak self] reference, price in
-                                            guard let self else {
-                                                return .never()
-                                            }
-                                            return self.profileGifts.updateStarGiftResellPrice(reference: reference, price: price)
-                                        },
-                                        updateGiftLocally: { [weak self] reference, gift in
-                                            self?.profileGifts.updateUniqueGiftLocally(reference: reference, gift: gift)
-                                        },
-                                        togglePinnedToTop: { [weak self] reference, pinnedToTop in
-                                            guard let self else {
-                                                return false
-                                            }
-                                            if pinnedToTop && self.pinnedReferences.count >= self.maxPinnedCount {
-                                                self.displayUnpinScreen?(product, {
-                                                    dismissImpl?()
-                                                })
-                                                return false
-                                            }
-                                            self.profileGifts.updateStarGiftPinnedToTop(reference: reference, pinnedToTop: pinnedToTop)
-                                            
-                                            var title = ""
-                                            if case let .unique(uniqueGift) = product.gift {
-                                                title = "\(uniqueGift.title) #\(formatCollectibleNumber(uniqueGift.number, dateTimeFormat: params.presentationData.dateTimeFormat))"
-                                            }
-                                            
-                                            if pinnedToTop {
-                                                Queue.mainQueue().after(0.35) {
-                                                    let toastTitle = params.presentationData.strings.PeerInfo_Gifts_ToastPinned_TitleNew(title).string
-                                                    let toastText = params.presentationData.strings.PeerInfo_Gifts_ToastPinned_Text
-                                                    self.parentController?.present(UndoOverlayController(presentationData: params.presentationData, content: .universal(animation: "anim_toastpin", scale: 0.06, colors: [:], title: toastTitle, text: toastText, customUndoText: nil, timeout: 5), elevatedLayout: true, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
-                                                }
-                                            }
-                                            return true
-                                        },
-                                        shareStory: { [weak self] uniqueGift in
-                                            guard let self, let parentController = self.parentController else {
-                                                return
-                                            }
-                                            Queue.mainQueue().after(0.15) {
-                                                let controller = self.context.sharedContext.makeStorySharingScreen(context: self.context, subject: .gift(uniqueGift), parentController: parentController)
-                                                parentController.push(controller)
-                                            }
-                                        }
-                                    )
-                                    dismissImpl = { [weak controller] in
-                                        controller?.dismissAnimated()
-                                    }
-                                    self.parentController?.push(controller)
                                 }
                             },
                             contextAction: self.isReordering || self.canSelect ? nil : { [weak self] view, gesture in
@@ -895,57 +784,68 @@ final class GiftsListView: UIView {
         var emptyResultsAreVisible = false
         if self.resultsAreEmpty && self.isCollection {
             let sideInset: CGFloat = 44.0
-            let emptyTextSpacing: CGFloat = 18.0
+            let canAddToCollection = self.addToCollection != nil
+            let emptyTextSpacing: CGFloat = canAddToCollection ? 18.0 : 0.0
             
             self.emptyResultsClippingView.isHidden = false
+            self.emptyResultsAnimation.view?.removeFromSuperview()
             
             let emptyResultsTitleSize = self.emptyResultsTitle.update(
                 transition: .immediate,
                 component: AnyComponent(
                     MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_EmptyCollection_Title, font: Font.semibold(17.0), textColor: presentationData.theme.list.itemPrimaryTextColor)),
+                        text: .plain(NSAttributedString(string: canAddToCollection ? presentationData.strings.PeerInfo_Gifts_EmptyCollection_Title : presentationData.strings.QrStudio_Gifts_EmptyTitle, font: Font.semibold(17.0), textColor: presentationData.theme.list.itemPrimaryTextColor)),
                         horizontalAlignment: .center
                     )
                 ),
                 environment: {},
                 containerSize: CGSize(width: params.size.width - sideInset * 2.0, height: params.size.height)
             )
-            let emptyResultsTextSize = self.emptyResultsText.update(
-                transition: .immediate,
-                component: AnyComponent(
-                    MultilineTextComponent(
-                        text: .plain(NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_EmptyCollection_Text, font: Font.regular(15.0), textColor: presentationData.theme.list.itemSecondaryTextColor)),
-                        horizontalAlignment: .center
-                    )
-                ),
-                environment: {},
-                containerSize: CGSize(width: params.size.width - sideInset * 2.0, height: params.size.height)
-            )
-            let buttonAttributedString = NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_EmptyCollection_Action, font: Font.semibold(17.0), textColor: presentationData.theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
-            let emptyResultsActionSize = self.emptyResultsAction.update(
-                transition: .immediate,
-                component: AnyComponent(
-                    ButtonComponent(
-                        background: ButtonComponent.Background(
-                            style: .glass,
-                            color: presentationData.theme.list.itemCheckColors.fillColor,
-                            foreground: presentationData.theme.list.itemCheckColors.foregroundColor,
-                            pressedColor: presentationData.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
-                        ),
-                        content: AnyComponentWithIdentity(
-                            id: AnyHashable(buttonAttributedString.string),
-                            component: AnyComponent(MultilineTextComponent(text: .plain(buttonAttributedString)))
-                        ),
-                        isEnabled: true,
-                        action: { [weak self] in
-                            self?.addToCollection?()
-                        }
-                    )
-                ),
-                environment: {},
-                containerSize: CGSize(width: 240.0, height: 52.0)
-            )
-  
+            let emptyResultsTextSize: CGSize
+            let emptyResultsActionSize: CGSize
+            if canAddToCollection {
+                emptyResultsTextSize = self.emptyResultsText.update(
+                    transition: .immediate,
+                    component: AnyComponent(
+                        MultilineTextComponent(
+                            text: .plain(NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_EmptyCollection_Text, font: Font.regular(15.0), textColor: presentationData.theme.list.itemSecondaryTextColor)),
+                            horizontalAlignment: .center
+                        )
+                    ),
+                    environment: {},
+                    containerSize: CGSize(width: params.size.width - sideInset * 2.0, height: params.size.height)
+                )
+                let buttonAttributedString = NSAttributedString(string: presentationData.strings.PeerInfo_Gifts_EmptyCollection_Action, font: Font.semibold(17.0), textColor: presentationData.theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center)
+                emptyResultsActionSize = self.emptyResultsAction.update(
+                    transition: .immediate,
+                    component: AnyComponent(
+                        ButtonComponent(
+                            background: ButtonComponent.Background(
+                                style: .glass,
+                                color: presentationData.theme.list.itemCheckColors.fillColor,
+                                foreground: presentationData.theme.list.itemCheckColors.foregroundColor,
+                                pressedColor: presentationData.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)
+                            ),
+                            content: AnyComponentWithIdentity(
+                                id: AnyHashable(buttonAttributedString.string),
+                                component: AnyComponent(MultilineTextComponent(text: .plain(buttonAttributedString)))
+                            ),
+                            isEnabled: true,
+                            action: { [weak self] in
+                                self?.addToCollection?()
+                            }
+                        )
+                    ),
+                    environment: {},
+                    containerSize: CGSize(width: 240.0, height: 52.0)
+                )
+            } else {
+                emptyResultsTextSize = .zero
+                emptyResultsActionSize = .zero
+                self.emptyResultsText.view?.removeFromSuperview()
+                self.emptyResultsAction.view?.removeFromSuperview()
+            }
+
             let emptyTotalHeight = emptyResultsTitleSize.height + emptyTextSpacing + emptyResultsTextSize.height + emptyTextSpacing + emptyResultsActionSize.height
             let emptyLayout = peerInfoGiftsEmptyStateLayout(size: params.size, contentTopInset: contentTopInset, visibleHeight: visibleHeight, bottomInset: bottomInset, contentHeight: emptyTotalHeight)
             let emptyTitleY = emptyLayout.contentMinY
@@ -966,7 +866,7 @@ final class GiftsListView: UIView {
                 view.bounds = CGRect(origin: .zero, size: emptyResultsTitleFrame.size)
                 panelTransition.setPosition(view: view, position: emptyResultsTitleFrame.center)
             }
-            if let view = self.emptyResultsText.view {
+            if canAddToCollection, let view = self.emptyResultsText.view {
                 if view.superview == nil {
                     view.alpha = 0.0
                     fadeTransition.setAlpha(view: view, alpha: 1.0)
@@ -975,7 +875,7 @@ final class GiftsListView: UIView {
                 view.bounds = CGRect(origin: .zero, size: emptyResultsTextFrame.size)
                 panelTransition.setPosition(view: view, position: emptyResultsTextFrame.center)
             }
-            if let view = self.emptyResultsAction.view {
+            if canAddToCollection, let view = self.emptyResultsAction.view {
                 if view.superview == nil {
                     view.alpha = 0.0
                     fadeTransition.setAlpha(view: view, alpha: 1.0)

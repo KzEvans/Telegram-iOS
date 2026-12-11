@@ -7,7 +7,7 @@ swift_library(
     module_name = "ChatMessageWidgetBubbleContentNode",
     srcs = glob([
         "Sources/**/*.swift",
-    ]),
+    ], exclude = ["Sources/MessageWidgetWallet.swift"]),
     copts = [
         "-warnings-as-errors",
     ],
@@ -21,7 +21,6 @@ swift_library(
         "//submodules/TelegramUIPreferences",
         "//submodules/AccountContext",
         "//submodules/PresentationDataUtils",
-        "//submodules/WalletContext",
         "//submodules/TelegramUI/Components/Chat/ChatMessageBubbleContentNode",
         "//submodules/TelegramUI/Components/Chat/ChatMessageDateAndStatusNode",
         "//submodules/TelegramUI/Components/Chat/ChatMessageItemCommon",
@@ -42,12 +41,11 @@ swift_library(
     testonly = True,
     srcs = glob([
         "Tests/**/*.swift",
-    ]),
+    ], exclude = ["Tests/MessageWidgetWalletCallsTests.swift"]),
     deps = [
         ":ChatMessageWidgetBubbleContentNode",
         "//submodules/AccountContext",
         "//submodules/SSignalKit/SwiftSignalKit",
-        "//submodules/WalletContext",
         "//submodules/TelegramCore",
         "//submodules/TelegramPresentationData",
         "//submodules/TelegramUIPreferences",

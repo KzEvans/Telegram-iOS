@@ -66,12 +66,9 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(self.rows(f, in: .apps), [.bot(SettingsBot(id: 1, isNew: true)), .bot(SettingsBot(id: 2, isNew: false))])
     }
 
-    func testContactsRowOnlyWithTheNewsFeed() {
-        var f = self.facts()
-        XCTAssertEqual(self.rows(f, in: .shortcuts), [.savedMessages, .recentCalls, .devices(.empty), .chatFolders])
-        f.newsFeedEnabled = true
-        f.contactsWarning = true
-        XCTAssertEqual(self.rows(f, in: .shortcuts), [.savedMessages, .recentCalls, .contacts(warning: true), .devices(.empty), .chatFolders])
+    func testShortcutsRowsWithoutCallsOrNewsFeed() {
+        let f = self.facts()
+        XCTAssertEqual(self.rows(f, in: .shortcuts), [.savedMessages, .devices(.empty), .chatFolders])
     }
 
     func testAdvancedRowsInTodaysOrder() {
@@ -87,7 +84,7 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(self.rows(f, in: .payment), [.premium, .business])
         f.starsValue = 0
         f.starsIsPositive = false
-        XCTAssertEqual(self.rows(f, in: .payment), [.premium, .stars(showsBalance: false), .business, .sendGift])
+        XCTAssertEqual(self.rows(f, in: .payment), [.premium, .stars(showsBalance: false), .business])
         // Premium disabled: only what a balance or the account's own Premium keeps.
         f.premiumDisabled = true
         XCTAssertTrue(self.rows(f, in: .payment).isEmpty)
@@ -95,7 +92,7 @@ final class SettingsModelTests: XCTestCase {
         f.starsValue = 5
         f.starsIsPositive = true
         f.tonValue = 1
-        XCTAssertEqual(self.rows(f, in: .payment), [.premium, .stars(showsBalance: true), .ton, .business, .sendGift])
+        XCTAssertEqual(self.rows(f, in: .payment), [.premium, .stars(showsBalance: true), .ton, .business])
         f.tonValue = 0
         XCTAssertFalse(self.rows(f, in: .payment).contains(.ton))
     }

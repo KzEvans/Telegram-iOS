@@ -32,6 +32,23 @@ private func attributedServiceMessageString(theme: ChatPresentationThemeData, st
     return universalServiceMessageString(presentationData: (theme.theme, theme.wallpaper), strings: strings, nameDisplayOrder: nameDisplayOrder, dateTimeFormat: dateTimeFormat, message: message, accountPeerId: accountPeerId, forChatList: false, forForumOverview: false, forAdditionalServiceMessage: true)
 }
 
+private func giftBubbleCanOpen(_ item: ChatMessageBubbleContentItem) -> Bool {
+    if item.attributes.isGiftMessageComposerPreview {
+        return true
+    }
+    return !item.message.media.contains { media in
+        guard let action = media as? TelegramMediaAction else {
+            return false
+        }
+        switch action.action {
+        case .starGift, .starGiftUnique, .starGiftOnchainOffer:
+            return true
+        default:
+            return false
+        }
+    }
+}
+
 public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
     private let labelNode: TextNode
     private var backgroundNode: WallpaperBubbleBackgroundNode?
@@ -87,7 +104,6 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
     private let buttonStarsNode: PremiumStarsNode
     private let buttonContentNode: ASDisplayNode
     private let buttonTitleNode: TextNode
-    private var buttonIconNode: DefaultAnimatedStickerNodeImpl?
     
     private let moreTextNode: TextNode
     
@@ -352,7 +368,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
     }
     
     @objc private func buttonPressed() {
-        guard let item = self.item else {
+        guard let item = self.item, giftBubbleCanOpen(item) else {
             return
         }
         let _ = item.controllerInteraction.openMessage(item.message, OpenMessageParams(mode: .default, progress: self.makeProgress()))
@@ -597,7 +613,6 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                 var giftMessagePeer: EnginePeer?
                 var giftMessageIsPlaceholder = false
                 var buttonTitle = item.presentationData.strings.Notification_PremiumGift_View
-                var buttonIcon: String?
                 var ribbonTitle = ""
                 var customRibbonColors: [UIColor]?
                 var textSpacing: CGFloat = 0.0
@@ -849,16 +864,6 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                                     }
                                     ribbonTitle = item.presentationData.strings.Notification_StarGift_OneOf(availabilityString).string
                                 }
-                                if incoming || item.presentationData.isPreview, let upgradeStars, upgradeStars > 0, !upgraded {
-                                    buttonTitle = item.presentationData.strings.Notification_StarGift_Unpack
-                                    buttonIcon = "GiftUnpack"
-                                } else {
-                                    if isPrepaidUpgrade && !incoming {
-                                        buttonTitle = ""
-                                    } else {
-                                        buttonTitle = item.presentationData.strings.Notification_StarGift_View
-                                    }
-                                }
                             }
                         case let .starGiftUnique(gift, isUpgrade, _, _, _, _, isRefunded, _, _, senderId, _, _, _, _, _, _, fromOffer, _, isCrafted, giftText, giftEntities, _):
                             if case let .unique(uniqueGiftValue) = gift {
@@ -915,7 +920,6 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                                     ribbonTitle = isStoryEntity ? "" : item.presentationData.strings.Notification_StarGift_Gift
                                 }
                                                                 
-                                buttonTitle = isStoryEntity ? "" : item.presentationData.strings.Notification_StarGift_View
                                 modelTitle = item.presentationData.strings.Notification_StarGift_Model
                                 backdropTitle = item.presentationData.strings.Notification_StarGift_Backdrop
                                 symbolTitle = item.presentationData.strings.Notification_StarGift_Symbol
@@ -923,7 +927,6 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                                 if uniqueGiftValue.flags.contains(.isBurned) {
                                     ribbonTitle = item.presentationData.strings.Notification_StarGift_Burned
                                     customRibbonColors = [UIColor(rgb: 0xd9433a), UIColor(rgb: 0xff645b)]
-                                    buttonTitle = ""
                                 }
                                 
                                 for attribute in uniqueGiftValue.attributes {
@@ -977,7 +980,6 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                                 title = uniqueGiftValue.title
                                 text = numberString
                                 ribbonTitle = strings.Notification_StarGift_Bought
-                                buttonTitle = strings.Notification_StarGift_View
                                 modelTitle = strings.Notification_StarGift_Model
                                 backdropTitle = strings.Notification_StarGift_Backdrop
                                 symbolTitle = strings.Notification_StarGift_Symbol
@@ -1051,6 +1053,9 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                 }
 
                 let isGiftMessageComposerPreview = item.attributes.isGiftMessageComposerPreview
+                if !giftBubbleCanOpen(item) {
+                    buttonTitle = ""
+                }
                 if isGiftMessageComposerPreview {
                     hasServiceMessage = true
                     attributedString = NSAttributedString(
@@ -1408,7 +1413,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                             strongSelf.placeholderNode.isHidden = animationSourceId == nil
                             
                             strongSelf.buttonNode.isHidden = buttonTitle.isEmpty
-                            strongSelf.buttonNode.isUserInteractionEnabled = !item.presentationData.isPreview || isGiftMessageComposerPreview
+                            strongSelf.buttonNode.isUserInteractionEnabled = !buttonTitle.isEmpty && (!item.presentationData.isPreview || isGiftMessageComposerPreview)
                             strongSelf.buttonTitleNode.isHidden = buttonTitle.isEmpty
                             
                             strongSelf.creatorButtonNode.isHidden = creatorButtonTitle.isEmpty
@@ -1798,7 +1803,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                                 yOffset: 10.0 + attributeVerticalSpacing * 2
                             )
  
-                            var buttonSize = CGSize(width: buttonTitleLayout.size.width + 38.0, height: 34.0)
+                            let buttonSize = CGSize(width: buttonTitleLayout.size.width + 38.0, height: 34.0)
                             var buttonOriginY = clippingTextFrame.maxY + 10.0
                             if let giftMessageBubbleSize {
                                 buttonOriginY = clippingTextFrame.maxY + attributesOffsetY + 15.0 + giftMessageBubbleSize.height + 18.0
@@ -1807,53 +1812,6 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
                             }
                             strongSelf.buttonTitleNode.frame = CGRect(origin: CGPoint(x: 19.0, y: 8.0), size: buttonTitleLayout.size)
                             
-                            if let buttonIcon {
-                                buttonSize.width += 15.0
-                                
-                                let buttonIconNode: DefaultAnimatedStickerNodeImpl
-                                if let current = strongSelf.buttonIconNode {
-                                    buttonIconNode = current
-                                } else {
-                                    if animation.isAnimated {
-                                        if let snapshotView = strongSelf.buttonContentNode.view.snapshotView(afterScreenUpdates: false) {
-                                            snapshotView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { _ in
-                                                snapshotView.removeFromSuperview()
-                                            })
-                                            snapshotView.layer.animateScale(from: 1.0, to: 0.1, duration: 0.2, removeOnCompletion: false)
-                                            strongSelf.buttonNode.view.addSubview(snapshotView)
-                                        }
-                                        strongSelf.buttonContentNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
-                                        strongSelf.buttonContentNode.layer.animateScale(from: 0.1, to: 1.0, duration: 0.2)
-                                    }
-                                    
-                                    buttonIconNode = DefaultAnimatedStickerNodeImpl()
-                                    buttonIconNode.setup(source: AnimatedStickerNodeLocalFileSource(name: buttonIcon), width: 60, height: 60, playbackMode: .loop, mode: .direct(cachePathPrefix: nil))
-                                    strongSelf.buttonContentNode.addSubnode(buttonIconNode)
-                                    strongSelf.buttonIconNode = buttonIconNode
-                                    buttonIconNode.playLoop()
-                                }
-                                let iconSize = CGSize(width: 20.0, height: 20.0)
-                                buttonIconNode.frame = CGRect(origin: CGPoint(x: buttonSize.width - iconSize.width - 13.0, y: 7.0), size: iconSize)
-                                buttonIconNode.updateLayout(size: iconSize)
-                                buttonIconNode.visibility = strongSelf.visibilityStatus == true
-                                buttonIconNode.dynamicColor = primaryTextColor
-                            } else if let buttonIconNode = strongSelf.buttonIconNode {
-                                if animation.isAnimated {
-                                    if let snapshotView = strongSelf.buttonContentNode.view.snapshotView(afterScreenUpdates: false) {
-                                        snapshotView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { _ in
-                                            snapshotView.removeFromSuperview()
-                                        })
-                                        snapshotView.layer.animateScale(from: 1.0, to: 0.1, duration: 0.2, removeOnCompletion: false)
-                                        strongSelf.buttonNode.view.addSubview(snapshotView)
-                                    }
-                                    strongSelf.buttonContentNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
-                                    strongSelf.buttonContentNode.layer.animateScale(from: 0.1, to: 1.0, duration: 0.2)
-                                }
-                                
-                                strongSelf.buttonIconNode = nil
-                                buttonIconNode.removeFromSupernode()
-                            }
-                                                        
                             animation.animator.updateFrame(layer: strongSelf.buttonNode.layer, frame: CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - buttonSize.width) / 2.0), y: buttonOriginY), size: buttonSize), completion: nil)
                             strongSelf.buttonStarsNode.frame = CGRect(origin: .zero, size: buttonSize)
                             strongSelf.buttonContentNode.frame = CGRect(origin: .zero, size: buttonSize)
@@ -2156,7 +2114,7 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
             }
         }
          
-        if self.buttonNode.frame.contains(point) || self.creatorButtonNode.frame.contains(point) {
+        if (!self.buttonNode.isHidden && self.buttonNode.frame.contains(point)) || (!self.creatorButtonNode.isHidden && self.creatorButtonNode.frame.contains(point)) {
             return ChatMessageBubbleContentTapAction(content: .ignore)
         } else if self.textClippingNode.frame.contains(point) && !self.isExpanded && !self.moreTextNode.alpha.isZero {
             return ChatMessageBubbleContentTapAction(content: .custom({ [weak self] in
@@ -2168,6 +2126,8 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
             }))
         } else if self.item?.attributes.isGiftMessageComposerPreview == true {
             return ChatMessageBubbleContentTapAction(content: .ignore)
+        } else if let item = self.item, !giftBubbleCanOpen(item) {
+            return ChatMessageBubbleContentTapAction(content: .none)
         } else if let backgroundNode = self.backgroundNode, backgroundNode.frame.contains(point) {
             return ChatMessageBubbleContentTapAction(content: .openMessage)
         } else if self.mediaBackgroundContent?.frame.contains(point) == true {
@@ -2192,7 +2152,6 @@ public class ChatMessageGiftBubbleContentNode: ChatMessageBubbleContentNode {
             self.isPlaying = isPlaying
             self.animationNode.visibility = isPlaying
         }
-        self.buttonIconNode?.visibility = isPlaying
         
         if isPlaying && self.hasAnimationSource && self.setupTimestamp == nil {
             self.setupTimestamp = CACurrentMediaTime()

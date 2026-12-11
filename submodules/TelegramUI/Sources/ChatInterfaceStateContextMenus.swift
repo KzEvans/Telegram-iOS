@@ -6,7 +6,6 @@ import Display
 import UIKit
 import SwiftSignalKit
 import MobileCoreServices
-import TelegramVoip
 import OverlayStatusController
 import AccountContext
 import ContextUI
@@ -20,7 +19,6 @@ import UndoUI
 import ShimmerEffect
 import AnimatedAvatarSetNode
 import AvatarNode
-import AdUI
 import TelegramNotices
 import ReactionListContextMenuContent
 import TelegramUIPreferences
@@ -37,10 +35,6 @@ import ChatMessageItemCommon
 import ChatMessageDateAndStatusNode
 import ChatMessageItemView
 import ChatMessageBubbleItemNode
-import AdsInfoScreen
-import AdsReportScreen
-import WalletContext
-import WalletSendScreen
  
 private struct MessageContextMenuData {
     let starStatus: Bool?
@@ -528,192 +522,8 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         hasExpandedAudioTranscription = messageNode.hasExpandedAudioTranscription()
     }
 
-    if messages.count == 1, let adAttribute = messages[0].adAttribute {
-        let message = messages[0]
-
-        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        
-        var actions: [ContextMenuItem] = []
-        
-        if adAttribute.sponsorInfo != nil || adAttribute.additionalInfo != nil {
-            actions.append(.action(ContextMenuActionItem(text: presentationData.strings.Chat_ContextMenu_AdSponsorInfo, textColor: .primary, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Channels"), color: theme.actionSheet.primaryTextColor)
-            }, iconSource: nil, action: { [controllerInteraction] c, _ in
-                var subItems: [ContextMenuItem] = []
-                
-                subItems.append(.action(ContextMenuActionItem(text: presentationData.strings.Common_Back, textColor: .primary, icon: { theme in
-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Back"), color: theme.actionSheet.primaryTextColor)
-                }, iconSource: nil, iconPosition: .left, action: { c, _ in
-                    c?.popItems()
-                })))
-                
-                subItems.append(.separator)
-                
-                if let sponsorInfo = adAttribute.sponsorInfo {
-                    subItems.append(.action(ContextMenuActionItem(text: sponsorInfo, textColor: .primary, textLayout: .multiline, textFont: .custom(font: Font.regular(floor(presentationData.listsFontSize.baseDisplaySize * 0.8)), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
-                        return nil
-                    }, iconSource: nil, action: { [weak controllerInteraction] c, _ in
-                        c?.dismiss(completion: {
-                            UIPasteboard.general.string = sponsorInfo
-                            
-                            let content: UndoOverlayContent = .copy(text: presentationData.strings.Chat_ContextMenu_AdSponsorInfoCopied)
-                            controllerInteraction?.displayUndo(content)
-                        })
-                    })))
-                }
-                if let additionalInfo = adAttribute.additionalInfo {
-                    subItems.append(.action(ContextMenuActionItem(text: additionalInfo, textColor: .primary, textLayout: .multiline, textFont: .custom(font: Font.regular(floor(presentationData.listsFontSize.baseDisplaySize * 0.8)), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
-                        return nil
-                    }, iconSource: nil, action: { [weak controllerInteraction] c, _ in
-                        c?.dismiss(completion: {
-                            UIPasteboard.general.string = additionalInfo
-                            
-                            let content: UndoOverlayContent = .copy(text: presentationData.strings.Chat_ContextMenu_AdSponsorInfoCopied)
-                            controllerInteraction?.displayUndo(content)
-                        })
-                    })))
-                }
-                
-                c?.pushItems(items: .single(ContextController.Items(content: .list(subItems))))
-            })))
-            actions.append(.separator)
-        }
-        
-        if adAttribute.canReport {
-            actions.append(.action(ContextMenuActionItem(text: presentationData.strings.Chat_ContextMenu_AboutAd, textColor: .primary, textLayout: .twoLinesMax, textFont: .custom(font: Font.regular(presentationData.listsFontSize.baseDisplaySize - 1.0), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Info"), color: theme.actionSheet.primaryTextColor)
-            }, iconSource: nil, action: { _, f in
-                f(.dismissWithoutContent)
-                controllerInteraction.navigationController()?.pushViewController(AdsInfoScreen(context: context, mode: .channel))
-            })))
-            
-            actions.append(.action(ContextMenuActionItem(text: presentationData.strings.Chat_ContextMenu_ReportAd, textColor: .primary, textLayout: .twoLinesMax, textFont: .custom(font: Font.regular(presentationData.listsFontSize.baseDisplaySize - 1.0), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Restrict"), color: theme.actionSheet.primaryTextColor)
-            }, iconSource: nil, action: { _, f in
-                f(.default)
-                
-                let _ = (context.engine.messages.reportAdMessage(opaqueId: adAttribute.opaqueId, option: nil)
-                |> deliverOnMainQueue).start(next: { [interfaceInteraction] result in
-                    if case let .options(title, options) = result {
-                        controllerInteraction.navigationController()?.pushViewController(
-                            AdsReportScreen(
-                                context: context,
-                                opaqueId: adAttribute.opaqueId,
-                                title: title,
-                                options: options,
-                                completed: { [weak interfaceInteraction] in
-                                    guard let interfaceInteraction else {
-                                        return
-                                    }
-                                    guard let chatController = interfaceInteraction.chatController() as? ChatControllerImpl else {
-                                        return
-                                    }
-                                    chatController.removeAd(opaqueId: adAttribute.opaqueId)
-                                }
-                            )
-                        )
-                    }
-                })
-            })))
-            
-            actions.append(.separator)
-                           
-            actions.append(.action(ContextMenuActionItem(text: presentationData.strings.Chat_ContextMenu_RemoveAd, textColor: .primary, textLayout: .twoLinesMax, textFont: .custom(font: Font.regular(presentationData.listsFontSize.baseDisplaySize - 1.0), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Clear"), color: theme.actionSheet.primaryTextColor)
-            }, iconSource: nil, action: { c, _ in
-                c?.dismiss(completion: {
-                    controllerInteraction.openNoAdsDemo()
-                })
-            })))
-        } else {
-            actions.append(.action(ContextMenuActionItem(text: presentationData.strings.SponsoredMessageMenu_Info, textColor: .primary, textLayout: .twoLinesMax, textFont: .custom(font: Font.regular(presentationData.listsFontSize.baseDisplaySize - 1.0), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Info"), color: theme.actionSheet.primaryTextColor)
-            }, iconSource: nil, action: { _, f in
-                f(.dismissWithoutContent)
-                controllerInteraction.navigationController()?.pushViewController(AdInfoScreen(context: context, forceDark: false))
-            })))
-            
-            let premiumConfiguration = PremiumConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
-            if !chatPresentationInterfaceState.isPremium && !premiumConfiguration.isPremiumDisabled {
-                actions.append(.action(ContextMenuActionItem(text: presentationData.strings.SponsoredMessageMenu_Hide, textColor: .primary, textLayout: .twoLinesMax, textFont: .custom(font: Font.regular(presentationData.listsFontSize.baseDisplaySize - 1.0), height: nil, verticalOffset: nil), badge: nil, icon: { theme in
-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Clear"), color: theme.actionSheet.primaryTextColor)
-                }, iconSource: nil, action: { c, _ in
-                    c?.dismiss(completion: {
-                        var replaceImpl: ((ViewController) -> Void)?
-                        let controller = context.sharedContext.makePremiumDemoController(context: context, subject: .noAds, forceDark: false, action: {
-                            let controller = context.sharedContext.makePremiumIntroController(context: context, source: .ads, forceDark: false, dismissed: nil)
-                            replaceImpl?(controller)
-                        }, dismissed: nil)
-                        replaceImpl = { [weak controller] c in
-                            controller?.replace(with: c)
-                        }
-                        controllerInteraction.navigationController()?.pushViewController(controller)
-                    })
-                })))
-            }
-            
-            actions.append(.separator)
-            
-            if chatPresentationInterfaceState.copyProtectionEnabled {
-            } else {
-                actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopy, icon: { theme in
-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.actionSheet.primaryTextColor)
-                }, action: { _, f in
-                    var messageEntities: [MessageTextEntity]?
-                    var restrictedText: String?
-                    for attribute in message.attributes {
-                        if let attribute = attribute as? TextEntitiesMessageAttribute {
-                            messageEntities = attribute.entities
-                        }
-                        if let attribute = attribute as? RestrictedContentMessageAttribute {
-                            restrictedText = attribute.platformText(platform: "ios", contentSettings: context.currentContentSettings.with { $0 }) ?? ""
-                        }
-                    }
-                    
-                    if let restrictedText = restrictedText {
-                        storeMessageTextInPasteboard(restrictedText, entities: nil)
-                    } else {
-                        var translateToLang: String?
-                        if let translationState = chatPresentationInterfaceState.translationState, translationState.isEnabled {
-                            translateToLang = translationState.toLang
-                        }
-                        if controllerInteraction.summarizedMessageIds.contains(message.id), let attribute = message.attributes.first(where: { $0 is SummarizationMessageAttribute }) as? SummarizationMessageAttribute, let summary = attribute.summaryForLang(translateToLang) {
-                            storeMessageTextInPasteboard(summary.text, entities: summary.entities)
-                        } else if let translateToLang, let translation = message.attributes.first(where: { ($0 as? TranslationMessageAttribute)?.toLang == translateToLang }) as? TranslationMessageAttribute, !translation.text.isEmpty {
-                            storeMessageTextInPasteboard(translation.text, entities: translation.entities)
-                        } else {
-                            storeMessageTextInPasteboard(message.text, entities: messageEntities)
-                        }
-                    }
-                    
-                    Queue.mainQueue().after(0.2, {
-                        let content: UndoOverlayContent = .copy(text: chatPresentationInterfaceState.strings.Conversation_MessageCopied)
-                        controllerInteraction.displayUndo(content)
-                    })
-                    
-                    f(.default)
-                })))
-            }
-            
-            if let author = message.author, let addressName = author.addressName {
-                let link = "https://t.me/\(addressName)"
-                actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuCopyLink, icon: { theme in
-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Link"), color: theme.actionSheet.primaryTextColor)
-                }, action: { _, f in
-                    UIPasteboard.general.string = link
-                    
-                    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                    
-                    Queue.mainQueue().after(0.2, {
-                        controllerInteraction.displayUndo(.linkCopied(title: nil, text: presentationData.strings.Conversation_LinkCopied))
-                    })
-                    
-                    f(.default)
-                })))
-            }
-        }
-
-        return .single(ContextController.Items(content: .list(actions)))
+    if messages.count == 1, messages[0].adAttribute != nil {
+        return .single(ContextController.Items(content: .list([])))
     }
     
     var loadStickerSaveStatus: EngineMedia.Id?
@@ -1017,64 +827,6 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             }
         }
         
-        if data.messageActions.options.contains(.rateCall) {
-            var callId: CallId?
-            var isVideo: Bool = false
-            for media in message.media {
-                if let action = media as? TelegramMediaAction, case let .phoneCall(id, discardReason, _, isVideoValue) = action.action {
-                    isVideo = isVideoValue
-                    if discardReason != .busy && discardReason != .missed {
-                        if let logName = callLogNameForId(id: id, account: context.account) {
-                            let logsPath = callLogsPath(account: context.account)
-                            let logPath = logsPath + "/" + logName
-                            let start = logName.index(logName.startIndex, offsetBy: "\(id)".count + 1)
-                            let end: String.Index
-                            if logName.hasSuffix(".log.json") {
-                                end = logName.index(logName.endIndex, offsetBy: -4 - 5)
-                            } else {
-                                end = logName.index(logName.endIndex, offsetBy: -4)
-                            }
-                            let accessHash = logName[start..<end]
-                            if let accessHash = Int64(accessHash) {
-                                callId = CallId(id: id, accessHash: accessHash)
-                            }
-                            
-                            actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Call_ShareStats, icon: { theme in
-                                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.actionSheet.primaryTextColor)
-                            }, action: { _, f in
-                                f(.dismissWithoutContent)
-                                
-                                let controller = context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: context, filter: [.onlyWriteable, .excludeDisabled], selectForumThreads: true))
-                                controller.peerSelected = { [weak controller] peer, _ in
-                                    let peerId = peer.id
-                                    
-                                    if let strongController = controller {
-                                        strongController.dismiss()
-                                        
-                                        let id = Int64.random(in: Int64.min ... Int64.max)
-                                        let file = TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.LocalFile, id: id), partialReference: nil, resource: LocalFileReferenceMediaResource(localFilePath: logPath, randomId: id), previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: "application/text", size: nil, attributes: [.FileName(fileName: "CallStats.log")], alternativeRepresentations: [])
-                                        let message: EnqueueMessage = .message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: file), threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
-                                        
-                                        let _ = enqueueMessages(account: context.account, peerId: peerId, messages: [message]).startStandalone()
-                                    }
-                                }
-                                controllerInteraction.navigationController()?.pushViewController(controller)
-                            })))
-                        }
-                    }
-                    break
-                }
-            }
-            if let callId = callId {
-                actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Call_RateCall, icon: { theme in
-                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Rate"), color: theme.actionSheet.primaryTextColor)
-                }, action: { _, f in
-                    let _ = controllerInteraction.rateCall(message, callId, isVideo)
-                    f(.dismissWithoutContent)
-                })))
-            }
-        }
-        
         var audioTranscription: AudioTranscriptionMessageAttribute?
         var didRateAudioTranscription = false
         for attribute in message.attributes {
@@ -1213,55 +965,6 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
             })))
         }
 
-        if data.messageActions.options.contains(.sendGift), !message.id.peerId.isTelegramNotifications {
-            let sendGiftTitle: String
-            var isIncoming = message.effectivelyIncoming(context.account.peerId)
-            for media in message.media {
-                if let action = media as? TelegramMediaAction, case let .starGiftUnique(_, isUpgrade, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = action.action {
-                    if isUpgrade && message.author?.id == context.account.peerId {
-                        isIncoming = true
-                    }
-                }
-            }
-            if message.id.peerId == context.account.peerId {
-                sendGiftTitle = chatPresentationInterfaceState.strings.Conversation_ContextMenuBuyGift
-            } else if isIncoming {
-                let peerName = message.peers[message.id.peerId].flatMap(EnginePeer.init)?.compactDisplayTitle ?? ""
-                sendGiftTitle = chatPresentationInterfaceState.strings.Conversation_ContextMenuSendGiftTo(peerName).string
-            } else {
-                sendGiftTitle = chatPresentationInterfaceState.strings.Conversation_ContextMenuSendAnotherGift
-            }
-            actions.append(.action(ContextMenuActionItem(text: sendGiftTitle, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Gift"), color: theme.actionSheet.primaryTextColor)
-            }, action: { _, f in
-                let _ = controllerInteraction.sendGift(message.id.peerId)
-                f(.dismissWithoutContent)
-            })))
-        }
-        
-        if WalletConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isAvailable,
-           let peerAddress = message.media.lazy.compactMap({ media -> String? in
-               if let action = media as? TelegramMediaAction, case let .gramTransfer(_, peerAddress, _, _, _, _) = action.action {
-                   return peerAddress
-               }
-               return nil
-           }).first,
-           let transferRecipient = walletTransferMessageRecipient(chatPeer: message.peers[message.id.peerId].flatMap(EnginePeer.init), accountPeerId: context.account.peerId, peerAddress: peerAddress) {
-            let recipient: WalletSendRequest.Recipient
-            switch transferRecipient {
-            case let .peer(peer):
-                recipient = .peer(peer)
-            case let .address(address):
-                recipient = .address(address)
-            }
-            actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Wallet_SendMoney, icon: { theme in
-                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Ton"), color: theme.actionSheet.primaryTextColor)
-            }, action: { _, f in
-                f(.dismissWithoutContent)
-                (interfaceInteraction.chatController() as? ChatControllerImpl)?.openResolved(result: .sendGrams(transfer: WalletSendRequest(recipient: recipient, amountNanograms: nil)), sourceMessageId: message.id)
-            })))
-        }
-        
         if data.messageActions.options.contains(.sendScheduledNow) {
             actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.ScheduledMessages_SendNow, icon: { theme in
                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Resend"), color: theme.actionSheet.primaryTextColor)

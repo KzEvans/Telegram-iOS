@@ -7,7 +7,6 @@ import TelegramPresentationData
 import TelegramUIPreferences
 import TelegramNotices
 import AccountContext
-import WalletContext
 
 private let baseTelegramMePaths = [
     "telegram.me",
@@ -158,7 +157,7 @@ public enum ParsedInternalUrl {
     case createBot(parentBot: String, username: String?, title: String?)
     case textStyle(slug: String)
     case botInvite(username: String)
-    case sendGrams(queryItems: [URLQueryItem])
+    case sendGrams
     case externalUrl(url: String)
 }
 
@@ -188,7 +187,7 @@ func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternal
             return .premiumOffer(reference: reference)
         }
         if components.path.lowercased() == "/sendgrams" || components.path.lowercased() == "/sendgrams/" {
-            return .sendGrams(queryItems: components.queryItems ?? [])
+            return .sendGrams
         }
     }
     if query.hasSuffix("/") {
@@ -918,39 +917,8 @@ private func resolveInternalUrl(context: AccountContext, url: ParsedInternalUrl)
     switch url {
         case let .premiumOffer(reference):
             return .single(.result(.premiumOffer(reference: reference)))
-        case let .sendGrams(queryItems):
-            var walletUrl = URLComponents(string: "https://t.me/sendgrams")!
-            walletUrl.queryItems = queryItems
-            walletUrl.percentEncodedQuery = walletUrl.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-            if let value = walletUrl.string, WalletContext.isTonConnectUrl(value) {
-                return .single(.result(.sendGrams(transfer: nil, tonConnectUrl: value)))
-            }
-            guard let link = SendGramsLink(queryItems: queryItems) else {
-                return .complete()
-            }
-            guard let recipient = link.recipient else {
-                return .single(.result(.sendGrams(transfer: nil)))
-            }
-            if recipient.hasPrefix("@") {
-                return context.engine.peers.resolvePeerByName(name: String(recipient.dropFirst()), referrer: nil)
-                |> map { result -> ResolveInternalUrlResult in
-                    switch result {
-                    case .progress:
-                        return .progress
-                    case let .result(peer):
-                        guard let peer, case let .user(user) = peer,
-                              user.isGenericUser, !peer.isService, peer.id != context.account.peerId else {
-                            return .result(.inaccessiblePeer)
-                        }
-                        return .result(.sendGrams(transfer: WalletSendRequest(recipient: .peer(peer), amountNanograms: link.amountNanograms)))
-                    }
-                }
-            } else {
-                guard WalletContext.transferAddress(from: recipient) != nil else {
-                    return .complete()
-                }
-                return .single(.result(.sendGrams(transfer: WalletSendRequest(recipient: .address(recipient), amountNanograms: link.amountNanograms))))
-            }
+        case .sendGrams:
+            return .single(.result(.sendGrams))
         case let .phone(phone, attach, startAttach, text, noPaidMessagesToken):
             return context.engine.peers.resolvePeerByPhone(phone: phone)
             |> mapToSignal { peer -> Signal<ResolveInternalUrlResult, NoError> in

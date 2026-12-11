@@ -112,7 +112,6 @@ public enum SettingsRow: Equatable {
     case proxy(SettingsProxyState)
     case bot(SettingsBot)
     case savedMessages
-    case recentCalls
     case contacts(warning: Bool)
     case devices(SettingsDevicesLabel)
     case chatFolders
@@ -126,7 +125,6 @@ public enum SettingsRow: Equatable {
     case stars(showsBalance: Bool)
     case ton
     case business
-    case sendGift
     case passport
     case watch
     case askQuestion
@@ -149,7 +147,6 @@ public struct SettingsFacts: Equatable {
     /// nil without proxy servers.
     public var proxy: SettingsProxyState?
     public var bots: [SettingsBot] = []
-    public var newsFeedEnabled: Bool = false
     public var contactsWarning: Bool = false
     public var otherSessionsCount: Int?
     public var qrLoginEnabled: Bool = false
@@ -203,10 +200,7 @@ public func settingsSections(_ f: SettingsFacts) -> [(section: SettingsSection, 
     }
     rows[.apps] = f.bots.map(SettingsRow.bot)
 
-    var shortcuts: [SettingsRow] = [.savedMessages, .recentCalls]
-    if f.newsFeedEnabled {
-        shortcuts.append(.contacts(warning: f.contactsWarning))
-    }
+    var shortcuts: [SettingsRow] = [.savedMessages]
     shortcuts.append(.devices(settingsDevicesLabel(otherSessions: f.otherSessionsCount, qrLoginEnabled: f.qrLoginEnabled)))
     shortcuts.append(.chatFolders)
     rows[.shortcuts] = shortcuts
@@ -226,9 +220,6 @@ public func settingsSections(_ f: SettingsFacts) -> [(section: SettingsSection, 
     }
     if showsPremium {
         payment.append(.business)
-    }
-    if f.starsValue != nil, !f.premiumDisabled || f.starsIsPositive {
-        payment.append(.sendGift)
     }
     rows[.payment] = payment
 

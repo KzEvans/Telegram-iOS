@@ -520,22 +520,8 @@ final class ProfileWidgetPage: UIView {
                 }
                 self?.instance.completeRequest(id: id, outcome: outcome)
             }), forKey: id)
-        case let .wallet(id, call):
-            // sdk-v1 §2.18 on a page: the bubble's wallet window over the profile, then the bot's query with the
-            // outcome, held by the shared coordinator so a payment that went out reaches the bot after the page goes.
-            let context = self.context
-            let botId = self.botId
-            let bot = self.bot
-            let present: (ViewController) -> Bool = { [weak self] controller in
-                return self?.present?(controller) ?? false
-            }
-            MessageWidgetWalletCalls.shared.handle(call: call, hasBot: true, perform: { done in
-                MessageWidgetWallet.perform(MessageWidgetWallet.Request(context: context, bot: bot, call: call, present: present), done)
-            }, query: { queryType, data in
-                return ProfileWidgetPage.requestAnswer(context, botId, queryType, data)
-            }, completion: { [weak instance = self.instance] outcome in
-                instance?.completeRequest(id: id, outcome: outcome)
-            })
+        case let .wallet(id, _):
+            self.instance.completeRequest(id: id, outcome: .failed)
         case let .openLink(url):
             self.onOpenUrl?(url, true)
         case let .openTelegramLink(url):

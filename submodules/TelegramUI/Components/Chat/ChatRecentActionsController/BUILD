@@ -45,7 +45,6 @@ swift_library(
         "//submodules/StickerPackPreviewUI",
         "//submodules/SSignalKit/SwiftSignalKit",
         "//submodules/TelegramBaseController",
-        "//submodules/TelegramCallsUI",
         "//submodules/TelegramCore",
         "//submodules/TelegramPresentationData",
         "//submodules/TelegramUIPreferences",

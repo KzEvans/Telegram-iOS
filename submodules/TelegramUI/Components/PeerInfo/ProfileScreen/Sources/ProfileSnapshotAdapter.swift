@@ -7,7 +7,6 @@ import AccountContext
 import PhoneNumberFormat
 import PeerInfoData
 import TranslateUI
-import WalletContext
 import ProfileModel
 import PeerInfoPaneNode
 
@@ -106,7 +105,7 @@ extension ProfileSnapshot {
         let badge = badges.credibility
 
         let isMuted = peerInfoIsChatMuted(peer: peer, peerNotificationSettings: data.peerNotificationSettings, threadNotificationSettings: data.threadNotificationSettings, globalNotificationSettings: data.globalNotificationSettings)
-        let buttonKeys = peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: peerInfoHeaderIsInUserChat(isOpenedFromChat: isOpenedFromChat, sharedMediaFromForumTopic: sharedMediaFromForumTopic), isExpanded: true, videoCallsEnabled: videoCallsEnabled, isSecretChat: isSecretChat, isContact: data.isContact, threadInfo: nil)
+        let buttonKeys = peerInfoHeaderButtons(peer: peer, cachedData: data.cachedData, isOpenedFromChat: peerInfoHeaderIsInUserChat(isOpenedFromChat: isOpenedFromChat, sharedMediaFromForumTopic: sharedMediaFromForumTopic), isExpanded: true, telegramCallsAvailable: context.sharedContext.callManager != nil, videoCallsEnabled: videoCallsEnabled, isSecretChat: isSecretChat, isContact: data.isContact, threadInfo: nil)
         var buttons: [ProfileButtonKind] = []
         for key in buttonKeys {
             switch key {
@@ -196,8 +195,8 @@ extension ProfileSnapshot {
                 hasPhone: user.phone != nil,
                 hasEncryptionKey: data.encryptionKeyFingerprint != nil,
                 sendsPaidMessages: cachedUserData?.sendPaidMessageStars != nil,
-                giftsDisallowed: cachedUserData?.disallowedGifts == TelegramDisallowedGifts.All,
-                walletAvailable: WalletConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isAvailable && context.walletContext != nil,
+                giftsDisallowed: true,
+                walletAvailable: false,
                 canTranslateChat: canTranslateChats(context: context) && (cachedUserData?.flags.contains(.translationHidden) ?? false),
                 autoDeleteSeconds: autoDeleteSeconds,
                 sharingDisabled: sharingDisabled,
@@ -206,7 +205,9 @@ extension ProfileSnapshot {
             rowContext: ProfileRowContext(
                 accountIsFromUS: accountIsFromUS,
                 birthdayGiftAllowed: cachedUserData?.disallowedGifts != TelegramDisallowedGifts.All,
-                canTranslateBio: cachedUserData?.about.flatMap { $0.isEmpty ? nil : canTranslateText($0) } ?? false
+                canTranslateBio: cachedUserData?.about.flatMap { $0.isEmpty ? nil : canTranslateText($0) } ?? false,
+                telegramCallsAvailable: context.sharedContext.callManager != nil,
+                giftSendingAvailable: false
             )
         )
         self.hasCommunity = data.linkedCommunityData != nil
@@ -234,7 +235,7 @@ extension ProfileSnapshot {
         }
         self.hasVerification = cachedUserData?.verification != nil
         self.isHiddenStatus = data.status?.isHiddenStatus ?? false
-        self.walletBalanceNano = cachedUserData?.walletCard?.balance
+        self.walletBalanceNano = nil
         self.isSuspiciousPeer = cachedUserData?.isSuspiciousPeer ?? false
         self.hasHiddenCommunityPrefix = hasHiddenCommunityPrefix
         self.emojiStatusFileId = badges.emojiStatusFileId

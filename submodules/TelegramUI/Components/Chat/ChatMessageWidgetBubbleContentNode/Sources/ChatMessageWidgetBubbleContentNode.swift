@@ -12,7 +12,6 @@ import ChatMessageDateAndStatusNode
 import ChatMessageItemCommon
 import ChatControllerInteraction
 import MessageWidget
-import WalletContext
 import TextSelectionNode
 import UnsupportedContentPill
 import WallpaperBackgroundNode
@@ -215,30 +214,8 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                     }
                     item.controllerInteraction.displayUndo(.info(title: nil, text: info, timeout: nil, customUndoText: nil))
                 }
-            case let .wallet(id, call):
-                // widget-sandbox v0.5.0 (sdk-v1 §2.18, §5.13): the wallet window over the chat with the message's bot,
-                // then the bot's query with the outcome. The coordinator holds the call, never this node: a payment that
-                // went out reaches the bot even if the node shows another message; a widget gone by then hears nothing.
-                let context = item.context
-                let messageId = item.message.id
-                let bot = messageWidgetBot(EngineMessage(item.message))
-                let navigationController = item.controllerInteraction.navigationController
-                MessageWidgetWalletCalls.shared.handle(call: call, hasBot: bot != nil, perform: { done in
-                    guard let bot else {
-                        return
-                    }
-                    MessageWidgetWallet.perform(MessageWidgetWallet.Request(context: context, bot: bot, call: call, present: { controller in
-                        guard let navigationController = navigationController() else {
-                            return false
-                        }
-                        navigationController.pushViewController(controller)
-                        return true
-                    }), done)
-                }, query: { queryType, data in
-                    return MessageWidgetNetwork.requestAnswer(context, messageId, queryType, data)
-                }, completion: { [weak instance] outcome in
-                    instance?.completeRequest(id: id, outcome: outcome)
-                })
+            case let .wallet(id, _):
+                instance.completeRequest(id: id, outcome: .failed)
             case .watchPublicData:
                 // The polling follows `onPublicDataPollingChange`, which the same change has reported.
                 break

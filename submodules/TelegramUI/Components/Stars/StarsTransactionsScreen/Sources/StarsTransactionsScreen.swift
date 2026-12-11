@@ -42,7 +42,6 @@ final class StarsTransactionsScreenComponent: Component {
     let buy: () -> Void
     let withdraw: () -> Void
     let showTimeoutTooltip: (Int32) -> Void
-    let gift: () -> Void
     
     init(
         context: AccountContext,
@@ -53,8 +52,7 @@ final class StarsTransactionsScreenComponent: Component {
         openSubscription: @escaping (StarsContext.State.Subscription) -> Void,
         buy: @escaping () -> Void,
         withdraw: @escaping () -> Void,
-        showTimeoutTooltip: @escaping (Int32) -> Void,
-        gift: @escaping () -> Void
+        showTimeoutTooltip: @escaping (Int32) -> Void
     ) {
         self.context = context
         self.starsContext = starsContext
@@ -65,7 +63,6 @@ final class StarsTransactionsScreenComponent: Component {
         self.buy = buy
         self.withdraw = withdraw
         self.showTimeoutTooltip = showTimeoutTooltip
-        self.gift = gift
     }
     
     static func ==(lhs: StarsTransactionsScreenComponent, rhs: StarsTransactionsScreenComponent) -> Bool {
@@ -801,27 +798,7 @@ final class StarsTransactionsScreenComponent: Component {
                                     return
                                 }
                                 component.withdraw()
-                            } : nil,
-                            additionalAction: (premiumConfiguration.starsGiftsPurchaseAvailable && !premiumConfiguration.isPremiumDisabled && !component.starsContext.ton) ? AnyComponent(
-                                Button(
-                                    content: AnyComponent(
-                                        HStack([
-                                            AnyComponentWithIdentity(
-                                                id: "icon",
-                                                component: AnyComponent(BundleIconComponent(name: "Premium/Stars/Gift", tintColor: environment.theme.list.itemAccentColor))
-                                            ),
-                                            AnyComponentWithIdentity(
-                                                id: "label",
-                                                component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: environment.strings.Stars_Intro_GiftStars, font: Font.regular(17.0), textColor: environment.theme.list.itemAccentColor))))
-                                            )
-                                        ],
-                                        spacing: 6.0)
-                                    ),
-                                    action: {
-                                        component.gift()
-                                    }
-                                )
-                            ) : nil
+                            } : nil
                         )
                     ))]
                 )),
@@ -1252,7 +1229,6 @@ public final class StarsTransactionsScreen: ViewControllerComponentContainer {
         var buyImpl: (() -> Void)?
         var withdrawImpl: (() -> Void)?
         var showTimeoutTooltipImpl: ((Int32) -> Void)?
-        var giftImpl: (() -> Void)?
         var openTransactionImpl: ((StarsContext.State.Transaction) -> Void)?
         var openSubscriptionImpl: ((StarsContext.State.Subscription) -> Void)?
         super.init(context: context, component: StarsTransactionsScreenComponent(
@@ -1274,9 +1250,6 @@ public final class StarsTransactionsScreen: ViewControllerComponentContainer {
             },
             showTimeoutTooltip: { timestamp in
                 showTimeoutTooltipImpl?(timestamp)
-            },
-            gift: {
-                giftImpl?()
             }
         ), navigationBarAppearance: .transparent)
         
@@ -1447,81 +1420,6 @@ public final class StarsTransactionsScreen: ViewControllerComponentContainer {
                     })
                 }
             }
-        }
-        
-        giftImpl = { [weak self] in
-            guard let self else {
-                return
-            }
-            let _ = combineLatest(queue: Queue.mainQueue(),
-                self.options.get() |> take(1),
-                self.context.account.stateManager.contactBirthdays |> take(1)
-            ).start(next: { [weak self] options, birthdays in
-                guard let self else {
-                    return
-                }
-                let controller = self.context.sharedContext.makeStarsGiftController(context: self.context, birthdays: birthdays, completion: { [weak self] peerIds in
-                    guard let self, let peerId = peerIds.first else {
-                        return
-                    }
-                    let purchaseController = self.context.sharedContext.makeStarsPurchaseScreen(
-                        context: self.context,
-                        starsContext: starsContext,
-                        options: options,
-                        purpose: .gift(peerId: peerId),
-                        targetPeerId: nil,
-                        customTheme: nil,
-                        completion: { [weak self] stars in
-                            guard let self else {
-                                return
-                            }
-                            
-                            if let navigationController = self.navigationController as? NavigationController {
-                                var controllers = navigationController.viewControllers
-                                controllers = controllers.filter { !($0 is ContactSelectionController) }
-                                navigationController.setViewControllers(controllers, animated: true)
-                            }
-                            
-                            Queue.mainQueue().after(2.0) { [weak self] in
-                                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                                let resultController = UndoOverlayController(
-                                    presentationData: presentationData,
-                                    content: .universal(
-                                        animation: "star_reaction_appear",
-                                        scale: 0.066,
-                                        colors: [:],
-                                        title: nil,
-                                        text: presentationData.strings.Stars_Intro_StarsSent(Int32(stars)),
-                                        customUndoText: presentationData.strings.Stars_Intro_StarsSent_ViewChat,
-                                        timeout: nil
-                                    ),
-                                    elevatedLayout: false,
-                                    action: { [weak self] action in
-                                        guard let self else {
-                                            return false
-                                        }
-
-                                        if case .undo = action, let navigationController = self.navigationController as? NavigationController {
-                                            let _ = (context.engine.data.get(
-                                                TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
-                                            )
-                                            |> deliverOnMainQueue).start(next: { peer in
-                                                guard let peer else {
-                                                    return
-                                                }
-                                                context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, chatController: nil, context: context, chatLocation: .peer(peer), subject: nil, botStart: nil, updateTextInputState: nil, keepStack: .always, useExisting: true, purposefulAction: nil, scrollToEndIfExists: false, activateMessageSearch: nil, animated: true))
-                                            })
-                                        }
-                                        return true
-                                    })
-                                self?.present(resultController, in: .window(.root))
-                            }
-                        }
-                    )
-                    self.push(purchaseController)
-                })
-                self.push(controller)
-            })
         }
         
         self.starsContext.load(force: false)

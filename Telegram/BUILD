@@ -270,7 +270,7 @@ filegroup(
     name = "AppResources",
     srcs = glob([
         "Telegram-iOS/Resources/**/*",
-    ], exclude = ["Telegram-iOS/Resources/**/.*"]),
+    ], exclude = ["Telegram-iOS/Resources/**/.*", "Telegram-iOS/Resources/voip_*.mp3"]),
 )
 
 filegroup(
@@ -398,7 +398,6 @@ swift_library(
         "//submodules/DrawingUI:DrawingUIResources",
         "//submodules/TelegramUI:TelegramUIResources",
         "//submodules/TelegramUI:TelegramUIAssets",
-        "//submodules/TelegramUI/Components/Calls/CallScreen:Assets",
         ":GeneratedPresentationStrings/Resources/PresentationStrings.data",
     ],
     deps = [
@@ -496,12 +495,6 @@ apple_pay_merchants_fragment = "" if apple_pay_merchants == [] else """
 </array>
 """
 
-official_unrestricted_voip_fragment = """
-<key>com.apple.developer.pushkit.unrestricted-voip</key>
-<true/>
-"""
-unrestricted_voip_fragment = official_unrestricted_voip_fragment if telegram_bundle_id in official_bundle_ids else ""
-
 official_carplay_fragment = """
 <key>com.apple.developer.carplay-messaging</key>
 <true/>
@@ -597,7 +590,6 @@ plist_fragment(
         associated_domains_fragment,
         icloud_fragment,
         apple_pay_merchants_fragment,
-        unrestricted_voip_fragment,
         carplay_fragment,
         communication_notifications_fragment,
         notification_filtering_fragment,
@@ -827,7 +819,6 @@ framework_exported_symbols(
         ":Lib",
         ":ShareExtensionLib",
         ":NotificationContentExtensionLib",
-        ":BroadcastUploadExtensionLib",
         ":WidgetExtensionLib",
         ":IntentsExtensionLib",
         "//Telegram/NotificationService:NotificationServiceExtensionLib",
@@ -1054,7 +1045,6 @@ framework_exported_symbols(
         ":Lib",
         ":ShareExtensionLib",
         ":NotificationContentExtensionLib",
-        ":BroadcastUploadExtensionLib",
         "//Telegram/NotificationService:NotificationServiceExtensionLib",
     ],
 )
@@ -1488,10 +1478,8 @@ plist_fragment(
             <key>IntentsSupported</key>
             <array>
                 <string>INSendMessageIntent</string>
-                <string>INStartCallIntent</string>
                 <string>INSearchForMessagesIntent</string>
                 <string>INSetMessageAttributeIntent</string>
-                <string>INSearchCallHistoryIntent</string>
                 <string>SelectFriendsIntent</string>
                 <string>SelectAvatarFriendsIntent</string>
             </array>
@@ -1627,100 +1615,6 @@ ios_extension(
         ":SwiftSignalKitFramework",
         ":PostboxFramework",
         ":TelegramCoreFramework",
-    ],
-)
-
-plist_fragment(
-    name = "BroadcastUploadInfoPlist",
-    extension = "plist",
-    template = 
-    """
-    <key>CFBundleDevelopmentRegion</key>
-    <string>en</string>
-    <key>CFBundleIdentifier</key>
-    <string>{telegram_bundle_id}.BroadcastUpload</string>
-    <key>CFBundleName</key>
-    <string>Telegram</string>
-    <key>CFBundlePackageType</key>
-    <string>XPC!</string>
-    <key>NSExtension</key>
-    <dict>
-        <key>NSExtensionPointIdentifier</key>
-        <string>com.apple.broadcast-services-upload</string>
-        <key>NSExtensionPrincipalClass</key>
-        <string>BroadcastUploadSampleHandler</string>
-        <key>RPBroadcastProcessMode</key>
-        <string>RPBroadcastProcessModeSampleBuffer</string>
-    </dict>
-    """.format(
-        telegram_bundle_id = telegram_bundle_id,
-    )
-)
-
-swift_library(
-    name = "BroadcastUploadExtensionLib",
-    module_name = "BroadcastUploadExtensionLib",
-    srcs = glob([
-        "BroadcastUpload/**/*.swift",
-    ]),
-    copts = [
-        "-warnings-as-errors",
-    ],
-    deps = [
-        "//submodules/TelegramUI:TelegramUI",
-        "//submodules/TelegramVoip:TelegramVoip",
-        "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
-        "//submodules/BuildConfig:BuildConfig",
-        "//submodules/WidgetItems:WidgetItems",
-        "//submodules/BroadcastUploadHelpers:BroadcastUploadHelpers",
-    ],
-)
-
-'''genrule(
-    name = "SetMinOsVersionBroadcastUploadExtension",
-    cmd_bash =
-"""
-    name=BroadcastUploadExtension.appex
-    cat $(location PatchMinOSVersion.source.sh) | sed -e "s/<<<MIN_OS_VERSION>>>/11\\.0/g" | sed -e "s/<<<NAME>>>/$$name/g" > $(location SetMinOsVersionBroadcastUploadExtension.sh)
-""",
-    srcs = [
-        "PatchMinOSVersion.source.sh",
-    ],
-    outs = [
-        "SetMinOsVersionBroadcastUploadExtension.sh",
-    ],
-    executable = True,
-    visibility = [
-        "//visibility:public",
-    ]
-)'''
-
-ios_extension(
-    name = "BroadcastUploadExtension",
-    bundle_id = "{telegram_bundle_id}.BroadcastUpload".format(
-        telegram_bundle_id = telegram_bundle_id,
-    ),
-    families = [
-        "iphone",
-        "ipad",
-    ],
-    infoplists = [
-        ":BroadcastUploadInfoPlist",
-        ":VersionInfoPlist",
-        ":RequiredDeviceCapabilitiesPlist",
-        ":BuildNumberInfoPlist",
-        ":AppNameInfoPlist",
-    ],
-    minimum_os_version = minimum_os_version, # maintain the same minimum OS version across extensions
-    #ipa_post_processor = ":SetMinOsVersionBroadcastUploadExtension",
-    provisioning_profile = select({
-        ":disableProvisioningProfilesSetting": None,
-        "//conditions:default": "@build_configuration//provisioning:BroadcastUpload.mobileprovision",
-    }),
-    deps = [":BroadcastUploadExtensionLib"],
-    frameworks = [
-        ":TelegramUIFramework",
-        ":SwiftSignalKitFramework",
     ],
 )
 
@@ -1887,7 +1781,6 @@ plist_fragment(
     <key>NSUserActivityTypes</key>
     <array>
         <string>INSendMessageIntent</string>
-        <string>INStartCallIntent</string>
         <string>RemindAboutChatIntent</string>
     </array>
     <key>UIAppFonts</key>
@@ -1918,9 +1811,7 @@ plist_fragment(
         <string>fetch</string>
         <string>location</string>
         <string>remote-notification</string>
-        <string>voip</string>
         <string>processing</string>
-        <string>screen-capture</string>
     </array>
     <key>UIDeviceFamily</key>
     <array>
@@ -2076,7 +1967,6 @@ ios_application(
             ":NotificationServiceExtension" + notificationServiceExtensionVersion,
             ":IntentsExtension",
             ":WidgetExtension",
-            ":BroadcastUploadExtension",
         ] + ([":WidgetRuntimeExtension"] if telegram_has_widget_runtime_extension else []),
     }),
     # Embed the in-repo tgwatch watch app (Telegram/WatchApp) under Watch/ only when

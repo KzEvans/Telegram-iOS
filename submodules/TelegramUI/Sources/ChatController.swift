@@ -16,8 +16,6 @@ import DeviceAccess
 import TextFormat
 import TelegramBaseController
 import AccountContext
-import WalletContext
-import GiftViewScreen
 import TelegramStringFormatting
 import OverlayStatusController
 import DeviceLocationManager
@@ -27,7 +25,6 @@ import AlertUI
 import AlertComponent
 import PresentationDataUtils
 import UndoUI
-import TelegramCallsUI
 import TelegramNotices
 import GameUI
 import ScreenCaptureDetection
@@ -46,7 +43,6 @@ import PeerAvatarGalleryUI
 import PeerInfoUI
 import RaiseToListen
 import UrlHandling
-import NewsFeedSupport
 import AvatarNode
 import AppBundle
 import LocalizedPeerData
@@ -129,17 +125,13 @@ import AudioWaveform
 import PeerNameColorScreen
 import ChatEmptyNode
 import ChatMediaInputStickerGridItem
-import AdsInfoScreen
 import MessageUI
 import PhoneNumberFormat
 import OwnershipTransferController
 import OldChannelsController
 import BrowserUI
 import NotificationPeerExceptionController
-import AdsReportScreen
-import AdUI
 import ChatMessagePaymentAlertController
-import TelegramCallsUI
 import QuickShareScreen
 import PostSuggestionsSettingsScreen
 import PromptUI
@@ -290,7 +282,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     var didSetCachedDataReady = false
     
     let navigationActionDisposable = MetaDisposable()
-    var isRefreshingWalletAvailability = false
     let messageIndexDisposable = MetaDisposable()
     var networkStateDisposable: Disposable?
 
@@ -373,7 +364,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     var shareStatusDisposable: MetaDisposable?
     var clearCacheDisposable: MetaDisposable?
     var bankCardDisposable: MetaDisposable?
-    var hasActiveGroupCallDisposable: Disposable?
     var sendAsPeersDisposable: Disposable?
     var preloadAttachBotIconsDisposables: DisposableSet?
     var keepMessageCountersSyncrhonizedDisposable: Disposable?
@@ -606,8 +596,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     var chatLocationContextHolder: Atomic<ChatLocationContextHolder?>
     
-    var walletTransferAnimation: ChatWalletTransferAnimation?
-    var walletTransferAnimationsVisible = false
     weak var attachmentController: AttachmentController?
     weak var shareSheetController: UIViewController?
     
@@ -961,17 +949,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             guard let self, self.isNodeLoaded, let message = self.chatDisplayNode.historyNode.messageInCurrentHistoryView(message.id)?._asMessage() else {
                 return false
             }
-            if let request = walletTonConnectRequestRoute(message: EngineMessage(message), accountPeerId: self.context.account.peerId) {
-                guard WalletConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).isAvailable else {
-                    self.refreshWalletAvailability(available: { [weak self] in
-                        let _ = self?.controllerInteraction?.openMessage(message, params)
-                    })
-                    return true
-                }
-                openWalletTonConnect(context: self.context) { $0.openTonConnectRequest(sessionId: request.sessionId, messageId: request.messageId) }
-                return true
-            }
-
             if let contextController = self.currentContextController {
                 self.present(contextController, in: .window(.root))
                 Queue.mainQueue().after(0.15) {
@@ -1137,79 +1114,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                         case let .photoUpdated(image):
                             openMessageByAction = image != nil
                         case .groupPhoneCall, .inviteToGroupPhoneCall:
-                            if let activeCall = self.presentationInterfaceState.activeGroupCallInfo?.activeCall {
-                                self.joinGroupCall(peerId: message.id.peerId, invite: nil, activeCall: EngineGroupCallDescription(id: activeCall.id, accessHash: activeCall.accessHash, title: activeCall.title, scheduleTimestamp: activeCall.scheduleTimestamp, subscribedToScheduled: activeCall.subscribedToScheduled, isStream: activeCall.isStream))
-                            } else {
-                                var canManageGroupCalls = false
-                                if let channel = self.presentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramChannel {
-                                    if channel.flags.contains(.isCreator) || channel.hasPermission(.manageCalls) {
-                                        canManageGroupCalls = true
-                                    }
-                                } else if let group = self.presentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramGroup {
-                                    if case .creator = group.role {
-                                        canManageGroupCalls = true
-                                    } else if case let .admin(rights, _) = group.role {
-                                        if rights.rights.contains(.canManageCalls) {
-                                            canManageGroupCalls = true
-                                        }
-                                    }
-                                }
-                                
-                                if canManageGroupCalls {
-                                    let text: String
-                                    if let channel = self.presentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramChannel, case .broadcast = channel.info {
-                                        text = self.presentationData.strings.LiveStream_CreateNewVoiceChatText
-                                    } else {
-                                        text = self.presentationData.strings.VoiceChat_CreateNewVoiceChatText
-                                    }
-                                    self.present(textAlertController(context: self.context, updatedPresentationData: self.updatedPresentationData, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.VoiceChat_CreateNewVoiceChatStartNow, action: { [weak self] in
-                                        if let self {
-                                            var dismissStatus: (() -> Void)?
-                                            let statusController = OverlayStatusController(theme: self.presentationData.theme, type: .loading(cancelled: {
-                                                dismissStatus?()
-                                            }))
-                                            dismissStatus = { [weak self, weak statusController] in
-                                                self?.createVoiceChatDisposable.set(nil)
-                                                statusController?.dismiss()
-                                            }
-                                            self.present(statusController, in: .window(.root))
-                                            self.createVoiceChatDisposable.set((self.context.engine.calls.createGroupCall(peerId: message.id.peerId, title: nil, scheduleDate: nil, isExternalStream: false)
-                                            |> deliverOnMainQueue).startStrict(next: { [weak self] info in
-                                                guard let self else {
-                                                    return
-                                                }
-                                                self.joinGroupCall(peerId: message.id.peerId, invite: nil, activeCall: EngineGroupCallDescription(id: info.id, accessHash: info.accessHash, title: info.title, scheduleTimestamp: info.scheduleTimestamp, subscribedToScheduled: info.subscribedToScheduled, isStream: info.isStream))
-                                            }, error: { [weak self] error in
-                                                dismissStatus?()
-                                                
-                                                guard let self else {
-                                                    return
-                                                }
-                                            
-                                                let text: String
-                                                switch error {
-                                                case .generic, .scheduledTooLate:
-                                                    text = self.presentationData.strings.Login_UnknownError
-                                                case .anonymousNotAllowed:
-                                                    if let channel = message.peers[message.id.peerId] as? TelegramChannel, case .broadcast = channel.info {
-                                                        text = self.presentationData.strings.LiveStream_AnonymousDisabledAlertText
-                                                    } else {
-                                                        text = self.presentationData.strings.VoiceChat_AnonymousDisabledAlertText
-                                                    }
-                                                }
-                                                self.present(textAlertController(context: self.context, updatedPresentationData: self.updatedPresentationData, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
-                                            }, completed: {
-                                                dismissStatus?()
-                                            }))
-                                        }
-                                    }), TextAlertAction(type: .genericAction, title: self.presentationData.strings.VoiceChat_CreateNewVoiceChatSchedule, action: { [weak self] in
-                                        if let self {
-                                            self.context.scheduleGroupCall(peerId: message.id.peerId, parentController: self)
-                                        }
-                                    }), TextAlertAction(type: .genericAction, title: self.presentationData.strings.Common_Cancel, action: {})], actionLayout: .vertical), in: .window(.root))
-                                }
-                            }
-                            return true
+                            return false
                         case .messageAutoremoveTimeoutUpdated:
                             var canSetupAutoremoveTimeout = false
                             
@@ -1245,91 +1150,14 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                                 self.present(BotReceiptController(context: self.context, messageId: message.id), in: .window(.root), with: ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
                             }
                             return true
-                        case let .gramTransfer(amount, peerAddress, transactionId, messageComment, commentEncrypted, _):
-                            guard WalletConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).isAvailable else {
-                                self.refreshWalletAvailability(available: { [weak self] in
-                                    let _ = self?.controllerInteraction?.openMessage(message, params)
-                                })
-                                return true
-                            }
-                            let pendingTransfer = message.attributes.compactMap { $0 as? PendingWalletTransferMessageAttribute }.first
-                            let direction: WalletContext.Transaction.Direction
-                            if message.effectivelyIncoming(self.context.account.peerId) {
-                                direction = .incoming
-                            } else {
-                                direction = .outgoing
-                            }
-
-                            let comment: String?
-                            if let messageComment, !messageComment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                comment = messageComment
-                            } else {
-                                comment = nil
-                            }
-
-                            let peer: WalletContext.Transaction.Peer
-                            if let enginePeer = message.peers[message.id.peerId].flatMap(EnginePeer.init),
-                               enginePeer.id.namespace == Namespaces.Peer.CloudUser,
-                               !enginePeer.id.isTelegramNotifications {
-                                peer = .user(enginePeer, address: peerAddress, domain: nil)
-                            } else if !peerAddress.isEmpty {
-                                peer = .address(peerAddress, domain: nil)
-                            } else {
-                                peer = .unsupported
-                            }
-
-                            let logicalTime = transactionId.split(separator: ":", maxSplits: 1).first.map(String.init) ?? transactionId
-                            let transaction = WalletContext.Transaction(
-                                id: pendingTransfer.map { "pending:\($0.operationId)" } ?? transactionId,
-                                logicalTime: pendingTransfer == nil ? logicalTime : "0",
-                                timestamp: message.timestamp,
-                                direction: direction,
-                                amount: pendingTransfer == nil ? amount : -amount,
-                                fee: 0,
-                                peer: peer,
-                                comment: comment,
-                                commentEncrypted: commentEncrypted,
-                                status: pendingTransfer == nil ? .completed : .pending
-                            )
-                            if pendingTransfer != nil, let walletContext = self.context.walletContext {
-                                self.push(self.context.sharedContext.makeWalletTransactionScreen(
-                                    context: self.context,
-                                    walletContext: walletContext,
-                                    transaction: transaction,
-                                    fromChat: true,
-                                    decryptCommentOnOpen: params.decryptWalletComment
-                                ))
-                            } else {
-                                self.push(self.context.sharedContext.makeWalletTransactionScreen(
-                                    context: self.context,
-                                    transaction: transaction,
-                                    fromChat: true,
-                                    decryptCommentOnOpen: params.decryptWalletComment
-                                ))
-                            }
-                            return true
+                        case .gramTransfer:
+                            return false
                         case let .setChatTheme(chatTheme):
                             switch chatTheme {
                             case .emoticon:
                                 self.presentThemeSelection()
-                            case let .gift(gift, _):
-                                if case let .unique(uniqueGift) = gift {
-                                    let controller = self.context.sharedContext.makeGiftViewScreen(context: self.context, gift: uniqueGift, shareStory: { [weak self] uniqueGift in
-                                        Queue.mainQueue().after(0.15) {
-                                            if let self {
-                                                let controller = self.context.sharedContext.makeStorySharingScreen(context: self.context, subject: .gift(uniqueGift), parentController: self)
-                                                self.push(controller)
-                                            }
-                                        }
-                                    }, openChatTheme: { [weak self] in
-                                        if let self {
-                                            Queue.mainQueue().after(0.15) {
-                                                self.presentThemeSelection()
-                                            }
-                                        }
-                                    }, dismissed: nil)
-                                    self.push(controller)
-                                }
+                            case .gift:
+                                return false
                             }
                             return true
                         case let .setChatWallpaper(wallpaper, _):
@@ -1395,20 +1223,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                             self.push(controller)
                             return true
                         case .starGift, .starGiftUnique:
-                            if case let .starGiftUnique(gift, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) = action.action, case let .unique(uniqueGift) = gift, uniqueGift.flags.contains(.isBurned) {
-                                self.present(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: self.presentationData.strings.Resolve_GiftErrorBurned, actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
-                            } else {
-                                let controller = self.context.sharedContext.makeGiftViewScreen(context: self.context, message: EngineMessage(message), shareStory: { [weak self] uniqueGift in
-                                    Queue.mainQueue().after(0.15) {
-                                        if let self {
-                                            let controller = self.context.sharedContext.makeStorySharingScreen(context: self.context, subject: .gift(uniqueGift), parentController: self)
-                                            self.push(controller)
-                                        }
-                                    }
-                                })
-                                self.push(controller)
-                            }
-                            return true
+                            return false
                         case .giftStars:
                             let controller = self.context.sharedContext.makeStarsGiftScreen(context: self.context, message: EngineMessage(message))
                             self.push(controller)
@@ -1566,47 +1381,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                         case .paidMessagesPriceEdited:
                             self.interfaceInteraction?.openMonoforum()
                             return true
-                        case let .starGiftOnchainOffer(offer):
-                            // The offer's status line (the message the server sends in reply to the offer's own one when
-                            // the offer ends) leads to that message; the status shown as the bought gift opens the gift.
-                            if !offer.statusShowsBoughtGift, let attribute = message.attributes.first(where: { $0 is ReplyMessageAttribute }) as? ReplyMessageAttribute {
-                                self.navigateToMessage(from: message.id, to: .id(attribute.messageId, NavigateToMessageParams(timestamp: nil, quote: nil)))
-                                return true
-                            }
-                            // The card's button: the owner reviews an active offer, the buyer withdraws it. A finished
-                            // offer's card opens the gift.
-                            let messageId = message.id
-                            if openStarGiftOnchainOfferAction(context: self.context, messageId: messageId, offer: offer, getController: { [weak self] in
-                                return self
-                            }, updateProgress: { [weak self] inProgress in
-                                guard let self, let controllerInteraction = self.controllerInteraction else {
-                                    return
-                                }
-                                if inProgress {
-                                    controllerInteraction.onchainOfferMessageIdsInProgress.insert(messageId)
-                                } else {
-                                    controllerInteraction.onchainOfferMessageIdsInProgress.remove(messageId)
-                                }
-                                controllerInteraction.requestMessageUpdate(messageId, false, nil)
-                            }) {
-                                return true
-                            }
-                            if case let .unique(uniqueGift) = offer.displayedGift {
-                                let controller = self.context.sharedContext.makeGiftViewScreen(context: self.context, gift: uniqueGift, shareStory: nil, openChatTheme: nil, dismissed: nil)
-                                self.push(controller)
-                            }
-                            return true
-                        case .starGiftPurchaseOffer:
-                            let controller = self.context.sharedContext.makeGiftViewScreen(context: self.context, message: EngineMessage(message), shareStory: { [weak self] uniqueGift in
-                                Queue.mainQueue().after(0.15) {
-                                    if let self {
-                                        let controller = self.context.sharedContext.makeStorySharingScreen(context: self.context, subject: .gift(uniqueGift), parentController: self)
-                                        self.push(controller)
-                                    }
-                                }
-                            })
-                            self.push(controller)
-                            return true
+                        case .starGiftOnchainOffer, .starGiftPurchaseOffer:
+                            return false
                         default:
                             break
                     }
@@ -1636,18 +1412,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 }
             }
             
-            // Reported where the media opens, past the voice-recording prompt and an ad's action: a cancel sends nothing,
-            // and the confirm's second call sends the one event. One open per media per viewing: an inline video turned
-            // to the landscape viewer is the same viewing. Begun before the open, so the viewer's cover is its own.
-            var reportsOpen = true
-            if case .landscape = mode {
-                reportsOpen = false
-            }
-            var begun: EngineFeedTimedAction?
-            if reportsOpen, let kind = newsOpenMediaKind(EngineMessage(message)) {
-                begun = self.chatDisplayNode.historyNode.beginFeedVisitAction(.openMedia(kind), messageId: message.id)
-            }
-            
             let openChatMessageParams = OpenChatMessageParams(
                 context: context,
                 updatedPresentationData: self.updatedPresentationData,
@@ -1671,6 +1435,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     if case .current = i {
                         if c is UndoOverlayController {
                             self.present(c, in: .current)
+                        } else if c is GalleryController, self.isEmbeddedHashtagSearch {
+                            // The search header belongs to the enclosing screen, above the embedded chat.
+                            self.present(c, in: .window(.root), with: a, blockInteraction: true)
                         } else {
                             c.presentationArguments = a
                             c.statusBar.alphaUpdated = { [weak self] transition in
@@ -1948,14 +1715,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             )
             
             self.controllerInteraction?.isOpeningMediaSignal = openChatMessageParams.blockInteraction.get()
+            return context.sharedContext.openChatMessage(openChatMessageParams)
             
-            // Nothing opened (no gallery data: a link preview of a type the viewer does not show): no open_media. An embed
-            // goes on to its link, which sends open_link.
-            let opened = context.sharedContext.openChatMessage(openChatMessageParams)
-            if !opened {
-                begun?.drop()
-            }
-            return opened
         }, openPeer: { [weak self] peer, navigation, fromMessage, source in
             var expandAvatar = false
             if case let .groupParticipant(storyStats, avatarHeaderNode) = source {
@@ -4296,20 +4057,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     }, completed: {})
                 })
             }
-        }, rateCall: { [weak self] message, callId, isVideo in
-            if let strongSelf = self {
-                let controller = callRatingController(sharedContext: strongSelf.context.sharedContext, account: strongSelf.context.account, callId: callId, userInitiated: true, isVideo: isVideo, present: { [weak self] c, a in
-                    if let strongSelf = self {
-                        strongSelf.present(c, in: .window(.root), with: a)
-                    }
-                }, push: { [weak self] c in
-                    if let strongSelf = self {
-                        strongSelf.push(c)
-                    }
-                })
-                strongSelf.chatDisplayNode.dismissInput()
-                strongSelf.present(controller, in: .window(.root))
-            }
+        }, rateCall: { _, _, _ in
         }, requestSelectMessagePollOptions: { [weak self] id, opaqueIdentifiers in
             guard let strongSelf = self, let controllerInteraction = strongSelf.controllerInteraction else {
                 return
@@ -5217,23 +4965,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             
             self.chatDisplayNode.adMessagesContext?.markAction(opaqueId: adAttribute.opaqueId, media: media, fullscreen: fullscreen)
             self.controllerInteraction?.openUrl(ChatControllerInteraction.OpenUrl(url: adAttribute.url, concealed: false, external: true, progress: progress))
-        }, adContextAction: { [weak self] message, sourceNode, gesture in
-            guard let self else {
-                return
-            }
-            var isBot = false
-            if let user = self.presentationInterfaceState.renderedPeer?.peer as? TelegramUser, user.botInfo != nil {
-                isBot = true
-            }
-            let controller = AdsInfoScreen(
-                context: context,
-                mode: isBot ? .bot : .channel,
-                message: EngineMessage(message)
-            )
-            controller.removeAd = { [weak self] opaqueId in
-                self?.removeAd(opaqueId: opaqueId)
-            }
-            self.effectiveNavigationController?.pushViewController(controller)
+        }, adContextAction: { _, _, _ in
         }, removeAd: { [weak self] opaqueId in
             guard let self else {
                 return
@@ -5327,11 +5059,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 }
                 self.push(controller)
             }
-        }, openAdsInfo: { [weak self] in
-            guard let self else {
-                return
-            }
-            self.push(AdsInfoScreen(context: self.context, mode: .channel))
+        }, openAdsInfo: {
         }, displayGiveawayParticipationStatus: { [weak self] messageId in
             guard let self else {
                 return
@@ -5537,25 +5265,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 return
             }
             self.openEditMessageFactCheck(messageId: messageId)
-        }, sendGift: { [weak self] peerId in
-            guard let self else {
-                return
-            }
-            let _ = (self.context.engine.payments.premiumGiftCodeOptions(peerId: nil, onlyCached: true)
-            |> filter { !$0.isEmpty }
-            |> deliverOnMainQueue).start(next: { [weak self] giftOptions in
-                guard let self else {
-                    return
-                }
-                let premiumOptions = giftOptions.filter { $0.users == 1 }.map { CachedPremiumGiftOption(months: $0.months, currency: $0.currency, amount: $0.amount, botUrl: "", storeProductId: $0.storeProductId) }
-                
-                var hasBirthday = false
-                if let cachedUserData = self.contentData?.state.peerView?.cachedData as? CachedUserData {
-                    hasBirthday = hasBirthdayToday(cachedData: cachedUserData)
-                }
-                let controller = self.context.sharedContext.makeGiftOptionsController(context: context, peerId: peerId, premiumOptions: premiumOptions, hasBirthday: hasBirthday, completion: nil)
-                self.push(controller)
-            })
+        }, sendGift: { _ in
         }, openUniqueGift: { [weak self] slug in
             guard let self else {
                 return
@@ -6054,15 +5764,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         }
         controllerInteraction.feedForwardHeaderTapped = { [weak self] messageId in
             self?.chatDisplayNode.historyNode.reportFeedForwardHeaderTap(messageId: messageId)
-        }
-        controllerInteraction.requestWalletTransferArrival = { [weak self] message in
-            self?.walletTransferAnimationCoordinator().requestArrival(message)
-        }
-        controllerInteraction.walletTransferArrivalState = { [weak self] id in
-            self?.walletTransferAnimation?.arrivalState(id)
-        }
-        controllerInteraction.cancelWalletTransferArrival = { [weak self] id in
-            self?.walletTransferAnimation?.cancelArrival(id)
         }
         
         self.chatTitleView = ChatNavigationBarTitleView(frame: CGRect())
@@ -7033,7 +6734,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.keepPeerInfoScreenDataHotDisposable.dispose()
         self.preloadAvatarDisposable.dispose()
         self.peekTimerDisposable.dispose()
-        self.hasActiveGroupCallDisposable?.dispose()
         self.createVoiceChatDisposable.dispose()
         self.checksTooltipDisposable.dispose()
         self.peerSuggestionsDisposable.dispose()
@@ -7590,7 +7290,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
 
         // The companion slides in with the chat, and out with it (hidden only once it is gone).
         self.chatDisplayNode.companionIsVisible = true
-        self.walletTransferAnimationsVisible = true
         self.chatDisplayNode.historyNode.forEachVisibleMessageItemNode { itemNode in
             itemNode.unreadMessageRangeUpdated()
         }
@@ -8222,7 +7921,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         super.viewWillDisappear(animated)
         self.forwardSideListAppearance(.willDisappear, animated: animated)
 
-        self.walletTransferAnimationsVisible = false
         
         if #available(iOS 18.0, *) {
         } else {
@@ -8261,7 +7959,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             self.context.engine.messages.forceSendPostponedPaidMessage(peerId: peerId)
         }
         
-        self.walletTransferAnimation?.cancelAll()
     }
     
     func saveInterfaceState(includeScrollState: Bool = true) {
@@ -9787,6 +9484,16 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         })
     }
     
+    private var isEmbeddedHashtagSearch: Bool {
+        if self.parentController is HashtagSearchController {
+            return true
+        }
+        if case let .customChatContents(contents) = self.subject, case .hashTagSearch = contents.kind {
+            return true
+        }
+        return false
+    }
+
     func openHashtag(_ hashtag: String, peerName: String?) {
         let _ = self.presentVoiceMessageDiscardAlert(action: { [weak self] in
             guard let self else {
@@ -11550,29 +11257,5 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
 }
 
 extension ChatControllerImpl {
-    /// A tap found the wallet unavailable. `wallet_available` can be stale: the `updateConfig` that turns it on
-    /// (the first incoming transfer) is not replayed to an app that was offline, and the periodic refresh is hourly.
-    /// So the server is asked once before saying so; `available` runs if the wallet turned out to be available.
-    func refreshWalletAvailability(available: @escaping () -> Void) {
-        if self.isRefreshingWalletAvailability {
-            return
-        }
-        self.isRefreshingWalletAvailability = true
-        let _ = (self.context.engine.accountData.refreshedAppConfiguration()
-        |> map(Optional.init)
-        |> timeout(5.0, queue: Queue.mainQueue(), alternate: .single(nil))
-        |> deliverOnMainQueue).start(next: { [weak self] appConfiguration in
-            guard let self else {
-                return
-            }
-            self.isRefreshingWalletAvailability = false
-            if let appConfiguration, WalletConfiguration.with(appConfiguration: appConfiguration).isAvailable {
-                // The context's own copy follows the stored one asynchronously; the retried tap reads it now.
-                let _ = self.context.currentAppConfiguration.swap(appConfiguration)
-                available()
-            } else {
-                self.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: nil, text: self.presentationData.strings.Wallet_Unavailable, timeout: nil, customUndoText: nil), action: { _ in return false }), in: .window(.root))
-            }
-        })
-    }
+
 }

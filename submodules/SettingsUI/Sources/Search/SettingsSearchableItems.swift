@@ -4,12 +4,10 @@ import Display
 import SwiftSignalKit
 import TelegramCore
 import TelegramUIPreferences
-import TelegramCallsUI
 import OverlayStatusController
 import AccountContext
 import PassportUI
 import LocalAuth
-import CallListUI
 import ChatListUI
 import NotificationSoundSelectionUI
 import PresentationDataUtils
@@ -818,79 +816,6 @@ private func premiumSearchableItems(context: AccountContext) -> [SettingsSearcha
             }
         )
     )
-    items.append(
-        SettingsSearchableItem(
-            id: "stars/gift",
-            icon: .stars,
-            isVisible: false,
-            present: { context, navigationController, present in
-                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                
-                let _ = combineLatest(queue: Queue.mainQueue(),
-                    context.engine.payments.starsTopUpOptions(),
-                    context.account.stateManager.contactBirthdays |> take(1)
-                ).start(next: { [weak navigationController] options, birthdays in
-                    guard let starsContext = context.starsContext else {
-                        return
-                    }
-                    let controller = context.sharedContext.makeStarsGiftController(context: context, birthdays: birthdays, completion: { [weak navigationController] peerIds in
-                        guard let peerId = peerIds.first else {
-                            return
-                        }
-                        let purchaseController = context.sharedContext.makeStarsPurchaseScreen(
-                            context: context,
-                            starsContext: starsContext,
-                            options: options,
-                            purpose: .gift(peerId: peerId),
-                            targetPeerId: nil,
-                            customTheme: nil,
-                            completion: { [weak navigationController] stars in
-                                if let navigationController {
-                                    var controllers = navigationController.viewControllers
-                                    controllers = controllers.filter { !($0 is ContactSelectionController) }
-                                    navigationController.setViewControllers(controllers, animated: true)
-                                }
-                                
-                                Queue.mainQueue().after(2.0) {
-                                    let resultController = UndoOverlayController(
-                                        presentationData: presentationData,
-                                        content: .universal(
-                                            animation: "star_reaction_appear",
-                                            scale: 0.066,
-                                            colors: [:],
-                                            title: nil,
-                                            text: presentationData.strings.Stars_Intro_StarsSent(Int32(stars)),
-                                            customUndoText: presentationData.strings.Stars_Intro_StarsSent_ViewChat,
-                                            timeout: nil
-                                        ),
-                                        elevatedLayout: false,
-                                        action: { [weak navigationController] action in
-                                            if case .undo = action, let navigationController {
-                                                let _ = (context.engine.data.get(
-                                                    TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
-                                                )
-                                                |> deliverOnMainQueue).start(next: { peer in
-                                                    guard let peer else {
-                                                        return
-                                                    }
-                                                    context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, chatController: nil, context: context, chatLocation: .peer(peer), subject: nil, botStart: nil, updateTextInputState: nil, keepStack: .always, useExisting: true, purposefulAction: nil, scrollToEndIfExists: false, activateMessageSearch: nil, animated: true))
-                                                })
-                                            }
-                                            return true
-                                        }
-                                    )
-                                    present(.immediate, resultController)
-                                }
-                            }
-                        )
-                        present(.push, purchaseController)
-                    })
-                    present(.push, controller)
-                })
-            }
-        )
-    )
-    
     var canJoinRefProgram = false
     if let data = context.currentAppConfiguration.with({ $0 }).data, let value = data["starref_connect_allowed"] {
         if let value = value as? Double {
@@ -935,33 +860,6 @@ private func premiumSearchableItems(context: AccountContext) -> [SettingsSearcha
         )
     )
     
-    items.append(
-        SettingsSearchableItem(
-            id: "send-gift",
-            title: strings.Settings_SendGift,
-            alternate: [],
-            icon: .gift,
-            breadcrumbs: [],
-            present: { context, navigationController, present in
-                openResolvedUrl(.sendGift(peerId: nil), navigationController, present)
-            }
-        )
-    )
-    
-    items.append(
-        SettingsSearchableItem(
-            id: "send-gift/self",
-            title: strings.Settings_SendGift,
-            alternate: [],
-            icon: .gift,
-            breadcrumbs: [],
-            isVisible: false,
-            present: { context, navigationController, present in
-                openResolvedUrl(.sendGift(peerId: context.account.peerId), navigationController, present)
-            }
-        )
-    )
-   
     return items
 }
 
@@ -1145,77 +1043,6 @@ private func myProfileSearchableItems(context: AccountContext) -> [SettingsSearc
     return items
 }
 
-
-private func callSearchableItems(context: AccountContext) -> [SettingsSearchableItem] {
-    let icon: SettingsSearchableItemIcon = .calls
-    let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
-    
-    let presentCallSettings: (AccountContext, (SettingsSearchableItemPresentation, ViewController?) -> Void, CallListEntryTag?) -> Void = { context, present, itemTag in
-        present(.push, CallListController(context: context, mode: .navigation, focusOnItemTag: itemTag))
-    }
-    return [
-        SettingsSearchableItem(
-            id: "calls",
-            title: strings.CallSettings_RecentCalls,
-            alternate: synonyms(strings.SettingsSearch_Synonyms_Calls_Title),
-            icon: icon,
-            breadcrumbs: [],
-            present: { context, _, present in
-                presentCallSettings(context, present, nil)
-            }
-        ),
-        SettingsSearchableItem(
-            id: "calls/all",
-            title: strings.Calls_All,
-            icon: icon,
-            breadcrumbs: [strings.CallSettings_RecentCalls],
-            isVisible: false,
-            present: { context, _, present in
-                presentCallSettings(context, present, nil)
-            }
-        ),
-        SettingsSearchableItem(
-            id: "calls/missed",
-            title: strings.Calls_Missed,
-            icon: icon,
-            breadcrumbs: [strings.CallSettings_RecentCalls],
-            isVisible: false,
-            present: { context, _, present in
-                presentCallSettings(context, present, .missed)
-            }
-        ),
-        SettingsSearchableItem(
-            id: "calls/edit",
-            icon: icon,
-            breadcrumbs: [strings.CallSettings_RecentCalls],
-            isVisible: false,
-            present: { context, _, present in
-                presentCallSettings(context, present, .edit)
-            }
-        ),
-        SettingsSearchableItem(
-            id: "calls/show-tab",
-            title: strings.CallSettings_TabIcon,
-            alternate: synonyms(strings.SettingsSearch_Synonyms_Calls_CallTab),
-            icon: icon,
-            breadcrumbs: [strings.CallSettings_RecentCalls],
-            present: { context, _, present in
-                presentCallSettings(context, present, .showTab)
-            }
-        ),
-        SettingsSearchableItem(
-            id: "calls/start-call",
-            title: strings.Calls_StartNewCall,
-            icon: icon,
-            isVisible: false,
-            present: { context, _, present in
-                if let rootController = context.sharedContext.mainWindow?.viewController as? TelegramRootControllerInterface {
-                    rootController.startNewCall()
-                }
-            }
-        )
-    ]
-}
 
 private func chatFoldersSearchableItems(context: AccountContext) -> [SettingsSearchableItem] {
     let icon: SettingsSearchableItemIcon = .chatFolders
@@ -2110,7 +1937,7 @@ private func privacySearchableItems(context: AccountContext, privacySettings: Ac
                 current = info.giftsAutoSave
             }
 
-            present(.push, selectivePrivacySettingsController(context: context, kind: kind, current: current, callSettings: callSettings != nil ? (info.voiceCallsP2P, callSettings!.0) : nil, voipConfiguration: callSettings?.1, callIntegrationAvailable: CallKitIntegration.isAvailable, focusOnItemTag: focusOnItemTag, updated: { updated, updatedCallSettings, _, _ in
+            present(.push, selectivePrivacySettingsController(context: context, kind: kind, current: current, callSettings: callSettings != nil ? (info.voiceCallsP2P, callSettings!.0) : nil, voipConfiguration: callSettings?.1, callIntegrationAvailable: false, focusOnItemTag: focusOnItemTag, updated: { updated, updatedCallSettings, _, _ in
                     if let (_, updatedCallSettings) = updatedCallSettings  {
                         let _ = updateVoiceCallSettingsSettingsInteractively(accountManager: context.sharedContext.accountManager, { _ in
                             return updatedCallSettings
@@ -3739,7 +3566,7 @@ private func proxySearchableItems(context: AccountContext, servers: [ProxyServer
             break
         }
     }
-    if hasSocksServers {
+    if context.sharedContext.callManager != nil && hasSocksServers {
         items.append(
             SettingsSearchableItem(
                 id: "data/proxy/use-for-calls",
@@ -4411,9 +4238,6 @@ func settingsSearchableItems(
         
         let devicesItems = devicesSearchableItems(context: context, activeSessionsContext: activeSessionsContext, webSessionsContext: activeWebSessionsContext)
         allItems.append(contentsOf: devicesItems)
-        
-        let callItems = callSearchableItems(context: context)
-        allItems.append(contentsOf: callItems)
         
         let chatFolders = chatFoldersSearchableItems(context: context)
         allItems.append(contentsOf: chatFolders)

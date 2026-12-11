@@ -1,4 +1,3 @@
-import PasscodeCore
 import PasscodeUI
 import LocalAuthentication
 import Foundation
@@ -14,8 +13,6 @@ import LiveLocationManager
 import TemporaryCachedPeerDataManager
 import PhoneNumberFormat
 import TelegramUIPreferences
-import TelegramVoip
-import TelegramCallsUI
 import TelegramBaseController
 import AsyncDisplayKit
 import PresentationDataUtils
@@ -27,13 +24,13 @@ import DCTAnimationCacheImpl
 import DCTMultiAnimationRendererImpl
 import AppBundle
 import DirectMediaImageCache
-import WalletContext
-import WalletConnectScreen
 import AlertUI
 import MetalEngine
 import MessageWidget
 import ChatListV2Model
 import SettingsModel
+
+private final class DisabledGroupCallContextCache: AccountGroupCallContextCache {}
 
 private final class DeviceSpecificContactImportContext {
     let disposable = MetaDisposable()
@@ -149,19 +146,6 @@ public final class AccountContextImpl: AccountContext {
     public let inAppPurchaseManager: InAppPurchaseManager?
     public let starsContext: StarsContext?
     public let tonContext: StarsContext?
-    public let walletContext: WalletContext?
-    private let walletTonConnectDisposable = MetaDisposable()
-    private let widgetWalletDisposable = MetaDisposable()
-    private let walletTonConnectDecisionDisposable = MetaDisposable()
-    private var walletTonConnectState: WalletContext.TonConnectState?
-    private var walletTonConnectController: ViewController?
-    private var walletTonConnectPresentationId: String?
-    private var walletTonConnectPresentationToken: UUID?
-    private var walletTonConnectDismissedId: String?
-    private var walletTonConnectCompletion: ((Result<Void, WalletContext.WalletError>) -> Void)?
-    private var walletTonConnectDiagnosticId: UUID?
-    private var walletTonConnectDiagnosticController: ViewController?
-
     public let twoStepAuthData = Promise<TwoStepAuthData?>(nil)
     public let giftAuctionsManager: GiftAuctionsManager?
     
@@ -351,29 +335,6 @@ public final class AccountContextImpl: AccountContext {
             self.inAppPurchaseManager = InAppPurchaseManager(engine: .authorized(self.engine))
             self.starsContext = self.engine.payments.peerStarsContext()
             self.tonContext = self.engine.payments.peerTonContext()
-            let accountIsCurrent = sharedContext.activeAccountContexts
-            |> map { primary, _, _ in
-                return primary?.account.id == account.id
-            }
-            |> distinctUntilChanged
-            let networkAvailable = account.networkState
-            |> map { state -> Bool in
-                if case .waitingForNetwork = state {
-                    return false
-                } else {
-                    return true
-                }
-            }
-            |> distinctUntilChanged
-            let environment = account.testingEnvironment ? "test" : "production"
-            self.walletContext = WalletContext(
-                engine: self.engine,
-                storageNamespace: "telegram.\(environment).\(UInt64(bitPattern: account.peerId.toInt64()))",
-                applicationInForeground: sharedContext.applicationBindings.applicationInForeground,
-                accountIsCurrent: accountIsCurrent,
-                networkAvailable: networkAvailable,
-                applicationIsPasscodeLocked: sharedContext.appLockContext.isPasscodeLocked
-            )
             self.giftAuctionsManager = GiftAuctionsManager(account: account)
         } else {
             self.prefetchManager = nil
@@ -382,14 +343,13 @@ public final class AccountContextImpl: AccountContext {
             self.inAppPurchaseManager = nil
             self.starsContext = nil
             self.tonContext = nil
-            self.walletContext = nil
             self.giftAuctionsManager = nil
         }
         
         self.account.stateManager.starsContext = self.starsContext
         self.account.stateManager.tonContext = self.starsContext
                 
-        self.cachedGroupCallContexts = AccountGroupCallContextCacheImpl()
+        self.cachedGroupCallContexts = DisabledGroupCallContextCache()
         
         let cacheStorageBox = self.account.postbox.mediaBox.cacheStorageBox
         self.animationCache = DCTAnimationCacheImpl(basePath: self.engine.resources.mediaBasePath + "/animation-cache", allocateTempFile: {
@@ -523,9 +483,6 @@ public final class AccountContextImpl: AccountContext {
             })
         }
         
-        account.callSessionManager.updateVersions(versions: PresentationCallManagerImpl.voipVersions(includeExperimental: true, includeReference: true).map { version, supportsVideo -> CallSessionManagerImplementationVersion in
-            CallSessionManagerImplementationVersion(version: version, supportsVideo: supportsVideo)
-        })
         
         self.animatedEmojiStickersDisposable = (self.engine.stickers.loadedStickerPack(reference: .animatedEmoji, forceActualized: false)
         |> map { animatedEmoji -> [String: [StickerPackItem]] in
@@ -690,62 +647,10 @@ public final class AccountContextImpl: AccountContext {
             )
         )
 
-        if let walletContext = self.walletContext {
-            self.account.walletTransferTasksRunning.set(walletContext.hasTransferBackgroundTasks)
-            // widget-sandbox v0.5.0 (sdk-v1 §5.13): message widgets get the wallet where it is available to this user
-            // (wallet_available) and this device can sign for it (the user's call of 2026-10-30).
-            let widgetWalletAccountId = self.account.peerId.id._internalGetInt64Value()
-            let widgetWalletOwner = ObjectIdentifier(self)
-            self.widgetWalletDisposable.set((combineLatest(
-                self._appConfiguration.get() |> map { WalletConfiguration.with(appConfiguration: $0).isAvailable } |> distinctUntilChanged,
-                walletContext.widgetWalletReady
-            )
-            |> deliverOnMainQueue).start(next: { isAvailable, isReady in
-                MessageWidgetWalletAvailability.set(isAvailable && isReady, accountId: widgetWalletAccountId, owner: widgetWalletOwner)
-            }))
-            self.walletTonConnectDisposable.set((walletContext.tonConnectState
-            |> deliverOnMainQueue).start(next: { [weak self] state in
-                self?.updateWalletTonConnectPresentation(state)
-            }))
-            walletContext.setAuthorizationPresenter { [weak self] request in
-                guard let self else {
-                    throw PasscodeError.cancelled
-                }
-                if request.reason == "TON Connect" {
-                    let canPresent = await MainActor.run {
-                        WalletConfiguration.with(appConfiguration: self.currentAppConfiguration.with { $0 }).isAvailable
-                            || self.walletTonConnectPresentationId != nil
-                            || self.walletTonConnectState?.active?.status == .processing
-                    }
-                    guard canPresent else {
-                        throw PasscodeError.cancelled
-                    }
-                }
-                let settings = try walletProtectionSettings()
-                let authenticateBiometrics: ((LAContext) throws -> PasscodeSession)?
-                if settings.enabled && settings.biometricsEnabled {
-                    authenticateBiometrics = { context in
-                        try authenticateWalletBiometrics(namespace: request.namespace, lifetime: request.lifetime, context: context)
-                    }
-                } else {
-                    authenticateBiometrics = nil
-                }
-                return try await requestPasscodeAuthentication(context: self, scope: .resource(namespace: request.namespace), lifetime: request.lifetime, biometricReason: self.sharedContext.currentPresentationData.with { $0 }.strings.Wallet_AuthenticationReason, authenticateBiometrics: authenticateBiometrics)
-            }
-        }
     }
 
     deinit {
         MessageWidgetAppConfiguration.set(nil, owner: self.messageWidgetSwitchesOwner)
-        if self.walletContext != nil {
-            self.account.walletTransferTasksRunning.set(.single(false))
-        }
-        self.walletTonConnectDisposable.dispose()
-        self.widgetWalletDisposable.dispose()
-        if self.walletContext != nil {
-            MessageWidgetWalletAvailability.release(accountId: self.account.peerId.id._internalGetInt64Value(), owner: ObjectIdentifier(self))
-        }
-        self.walletTonConnectDecisionDisposable.dispose()
         self.limitsConfigurationDisposable?.dispose()
         self.managedAppSpecificContactsDisposable?.dispose()
         self.contentSettingsDisposable?.dispose()
@@ -859,279 +764,14 @@ public final class AccountContextImpl: AccountContext {
         }
     }
     
-    public func scheduleGroupCall(peerId: EnginePeer.Id, parentController: ViewController) {
-        let _ = self.sharedContext.callManager?.scheduleGroupCall(context: self, peerId: peerId, endCurrentIfAny: true, parentController: parentController)
-    }
-    
-    public func joinGroupCall(peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, activeCall: EngineGroupCallDescription) {
-        let callResult = self.sharedContext.callManager?.joinGroupCall(context: self, peerId: peerId, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, initialCall: activeCall, endCurrentIfAny: false)
-        if let callResult = callResult, case let .alreadyInProgress(currentCallType) = callResult {
-            if case let .peer(currentPeerId) = currentCallType, currentPeerId == peerId {
-                self.sharedContext.navigateToCurrentCall()
-            } else {
-                let dataInput: Signal<(EnginePeer?, EnginePeer?), NoError>
-                if case let .peer(currentPeerId) = currentCallType, let currentPeerId {
-                    dataInput = self.engine.data.get(
-                        TelegramEngine.EngineData.Item.Peer.Peer(id: peerId),
-                        TelegramEngine.EngineData.Item.Peer.Peer(id: currentPeerId)
-                    )
-                } else {
-                    dataInput = self.engine.data.get(
-                        TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
-                    )
-                    |> map { peer -> (EnginePeer?, EnginePeer?) in
-                        return (peer, nil)
-                    }
-                }
-                
-                let _ = (dataInput
-                |> deliverOnMainQueue).start(next: { [weak self] peer, current in
-                    guard let strongSelf = self else {
-                        return
-                    }
-                    guard let peer = peer else {
-                        return
-                    }
-                    let presentationData = strongSelf.sharedContext.currentPresentationData.with { $0 }
-                    if let current = current {
-                        switch current {
-                        case .channel, .legacyGroup:
-                            let title: String
-                            let text: String
-                            if case let .channel(channel) = current, case .broadcast = channel.info {
-                                title = presentationData.strings.Call_LiveStreamInProgressTitle
-                                text = presentationData.strings.Call_LiveStreamInProgressMessage(current.compactDisplayTitle, peer.compactDisplayTitle).string
-                            } else {
-                                title = presentationData.strings.Call_VoiceChatInProgressTitle
-                                text = presentationData.strings.Call_VoiceChatInProgressMessage(current.compactDisplayTitle, peer.compactDisplayTitle).string
-                            }
+    public func scheduleGroupCall(peerId: EnginePeer.Id, parentController: ViewController) {}
 
-                            strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: title, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                                guard let strongSelf = self else {
-                                    return
-                                }
-                                let _ = strongSelf.sharedContext.callManager?.joinGroupCall(context: strongSelf, peerId: peer.id, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, initialCall: activeCall, endCurrentIfAny: true)
-                            })]), on: .root)
-                        default:
-                            let text: String
-                            if case let .channel(channel) = peer, case .broadcast = channel.info {
-                                text = presentationData.strings.Call_CallInProgressLiveStreamMessage(current.compactDisplayTitle, peer.compactDisplayTitle).string
-                            } else {
-                                text = presentationData.strings.Call_CallInProgressVoiceChatMessage(current.compactDisplayTitle, peer.compactDisplayTitle).string
-                            }
-                            strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                                guard let strongSelf = self else {
-                                    return
-                                }
-                                let _ = strongSelf.sharedContext.callManager?.joinGroupCall(context: strongSelf, peerId: peer.id, invite: invite, requestJoinAsPeerId: requestJoinAsPeerId, initialCall: activeCall, endCurrentIfAny: true)
-                            })]), on: .root)
-                        }
-                    } else {
-                        strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: presentationData.strings.Call_ExternalCallInProgressMessage, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                        })]), on: .root)
-                    }
-                })
-            }
-        }
-    }
-    
-    public func joinConferenceCall(call: JoinCallLinkInformation, isVideo: Bool, unmuteByDefault: Bool) {
-        guard let callManager = self.sharedContext.callManager else {
-            return
-        }
-        let result = callManager.joinConferenceCall(
-            accountContext: self,
-            initialCall: EngineGroupCallDescription(
-                id: call.id,
-                accessHash: call.accessHash,
-                title: nil,
-                scheduleTimestamp: nil,
-                subscribedToScheduled: false,
-                isStream: false
-            ),
-            reference: call.reference,
-            beginWithVideo: isVideo,
-            invitePeerIds: [],
-            endCurrentIfAny: false,
-            unmuteByDefault: unmuteByDefault
-        )
-        if case let .alreadyInProgress(currentCallType) = result {
-            let dataInput: Signal<EnginePeer?, NoError>
-            if case let .peer(currentPeerId) = currentCallType, let currentPeerId {
-                dataInput = self.engine.data.get(
-                    TelegramEngine.EngineData.Item.Peer.Peer(id: currentPeerId)
-                )
-            } else {
-                dataInput = .single(nil)
-            }
-            
-            let _ = (dataInput
-            |> deliverOnMainQueue).start(next: { [weak self] current in
-                guard let strongSelf = self else {
-                    return
-                }
-                let presentationData = strongSelf.sharedContext.currentPresentationData.with { $0 }
-                if let current = current {
-                    switch current {
-                    case .channel, .legacyGroup:
-                        let title: String
-                        let text: String
-                        if case let .channel(channel) = current, case .broadcast = channel.info {
-                            title = presentationData.strings.Call_LiveStreamInProgressTitle
-                            text = presentationData.strings.Call_LiveStreamInProgressConferenceMessage(current.compactDisplayTitle).string
-                        } else {
-                            title = presentationData.strings.Call_VoiceChatInProgressTitle
-                            text = presentationData.strings.Call_VoiceChatInProgressConferenceMessage(current.compactDisplayTitle).string
-                        }
+    public func joinGroupCall(peerId: EnginePeer.Id, invite: String?, requestJoinAsPeerId: ((@escaping (EnginePeer.Id?) -> Void) -> Void)?, activeCall: EngineGroupCallDescription) {}
 
-                        strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: title, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                            guard let self else {
-                                return
-                            }
-                            let _ = callManager.joinConferenceCall(
-                                accountContext: self,
-                                initialCall: EngineGroupCallDescription(
-                                    id: call.id,
-                                    accessHash: call.accessHash,
-                                    title: nil,
-                                    scheduleTimestamp: nil,
-                                    subscribedToScheduled: false,
-                                    isStream: false
-                                ),
-                                reference: call.reference,
-                                beginWithVideo: isVideo,
-                                invitePeerIds: [],
-                                endCurrentIfAny: true,
-                                unmuteByDefault: unmuteByDefault
-                            )
-                        })]), on: .root)
-                    default:
-                        let text: String
-                        text = presentationData.strings.Call_VoiceChatInProgressConferenceMessage(current.compactDisplayTitle).string
-                        strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                            guard let self else {
-                                return
-                            }
-                            let _ = callManager.joinConferenceCall(
-                                accountContext: self,
-                                initialCall: EngineGroupCallDescription(
-                                    id: call.id,
-                                    accessHash: call.accessHash,
-                                    title: nil,
-                                    scheduleTimestamp: nil,
-                                    subscribedToScheduled: false,
-                                    isStream: false
-                                ),
-                                reference: call.reference,
-                                beginWithVideo: isVideo,
-                                invitePeerIds: [],
-                                endCurrentIfAny: true,
-                                unmuteByDefault: unmuteByDefault
-                            )
-                        })]), on: .root)
-                    }
-                } else if case .peer = currentCallType {
-                    let text: String
-                    text = presentationData.strings.Call_AlertMoveToConference
-                    strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                        guard let self else {
-                            return
-                        }
-                        let _ = callManager.joinConferenceCall(
-                            accountContext: self,
-                            initialCall: EngineGroupCallDescription(
-                                id: call.id,
-                                accessHash: call.accessHash,
-                                title: nil,
-                                scheduleTimestamp: nil,
-                                subscribedToScheduled: false,
-                                isStream: false
-                            ),
-                            reference: call.reference,
-                            beginWithVideo: isVideo,
-                            invitePeerIds: [],
-                            endCurrentIfAny: true,
-                            unmuteByDefault: unmuteByDefault
-                        )
-                    })]), on: .root)
-                } else {
-                    strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: presentationData.strings.Call_ExternalCallInProgressMessage, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                    })]), on: .root)
-                }
-            })
-        }
-    }
-    
-    public func requestCall(peerId: EnginePeer.Id, isVideo: Bool, completion: @escaping () -> Void) {
-        guard let callResult = self.sharedContext.callManager?.requestCall(context: self, peerId: peerId, isVideo: isVideo, endCurrentIfAny: false) else {
-            return
-        }
-        
-        if case let .alreadyInProgress(currentCallType) = callResult {
-            if case let .peer(currentPeerId) = currentCallType, currentPeerId == peerId {
-                completion()
-                self.sharedContext.navigateToCurrentCall()
-            } else {
-                let dataInput: Signal<(EnginePeer?, EnginePeer?), NoError>
-                if case let .peer(currentPeerId) = currentCallType, let currentPeerId {
-                    dataInput = self.engine.data.get(
-                        TelegramEngine.EngineData.Item.Peer.Peer(id: peerId),
-                        TelegramEngine.EngineData.Item.Peer.Peer(id: currentPeerId)
-                    )
-                } else {
-                    dataInput = self.engine.data.get(
-                        TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
-                    )
-                    |> map { peer -> (EnginePeer?, EnginePeer?) in
-                        return (peer, nil)
-                    }
-                }
-                
-                let _ = (dataInput
-                |> deliverOnMainQueue).start(next: { [weak self] peer, current in
-                    guard let strongSelf = self else {
-                        return
-                    }
-                    guard let peer = peer else {
-                        return
-                    }
-                    let presentationData = strongSelf.sharedContext.currentPresentationData.with { $0 }
-                    if let current = current {
-                        switch current {
-                        case .channel, .legacyGroup:
-                            let text: String
-                            if case let .channel(channel) = current, case .broadcast = channel.info {
-                                text = presentationData.strings.Call_LiveStreamInProgressCallMessage(current.compactDisplayTitle, peer.compactDisplayTitle).string
-                            } else {
-                                text = presentationData.strings.Call_VoiceChatInProgressCallMessage(current.compactDisplayTitle, peer.compactDisplayTitle).string
-                            }
-                            strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: presentationData.strings.Call_VoiceChatInProgressTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                                guard let strongSelf = self else {
-                                    return
-                                }
-                                let _ = strongSelf.sharedContext.callManager?.requestCall(context: strongSelf, peerId: peerId, isVideo: isVideo, endCurrentIfAny: true)
-                                completion()
-                            })]), on: .root)
-                        default:
-                            strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: presentationData.strings.Call_CallInProgressMessage(current.compactDisplayTitle, peer.compactDisplayTitle).string, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                                guard let strongSelf = self else {
-                                    return
-                                }
-                                let _ = strongSelf.sharedContext.callManager?.requestCall(context: strongSelf, peerId: peerId, isVideo: isVideo, endCurrentIfAny: true)
-                                completion()
-                            })]), on: .root)
-                        }
-                    } else if let strongSelf = self {
-                        strongSelf.sharedContext.mainWindow?.present(textAlertController(context: strongSelf, title: presentationData.strings.Call_CallInProgressTitle, text: presentationData.strings.Call_ExternalCallInProgressMessage, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: {
-                        })]), on: .root)
-                    }
-                })
-            }
-        } else {
-            completion()
-        }
-    }
-    
+    public func joinConferenceCall(call: JoinCallLinkInformation, isVideo: Bool, unmuteByDefault: Bool) {}
+
+    public func requestCall(peerId: EnginePeer.Id, isVideo: Bool, completion: @escaping () -> Void) {}
+
     public func getAppConfigValue(_ key: String) -> Any? {
         if let data = self.currentAppConfiguration.with({ $0 }).data, let value = data[key] {
             return value
@@ -1226,190 +866,4 @@ private func loadCountryCodes() -> [Country] {
     }
         
     return result
-}
-
-private func tonConnectFailureText(_ failure: TonConnectFailure, strings: PresentationStrings) -> String {
-    switch failure {
-    case .unavailable: return strings.Wallet_TonConnect_Error_Unavailable
-    case .invalidLink: return strings.Wallet_TonConnect_Error_InvalidLink
-    case .conflictingLink: return strings.Wallet_TonConnect_Error_ConflictingLink
-    case .invalidManifest: return strings.Wallet_TonConnect_Error_InvalidManifest
-    case .wrongNetwork: return strings.Wallet_TonConnect_Error_WrongNetwork
-    case .bridgeUnavailable: return strings.Wallet_TonConnect_Error_BridgeUnavailable
-    case .outcomeUnknown: return strings.Wallet_TonConnect_Error_OutcomeUnknown
-    case .keyMismatch: return strings.Wallet_TonConnect_Error_KeyMismatch
-    case .expired: return strings.Wallet_TonConnect_Error_Expired
-    case .handledElsewhere: return strings.Wallet_TonConnect_Error_HandledElsewhere
-    case .insufficientBalance: return strings.Wallet_TonConnect_Error_InsufficientBalance
-    }
-}
-
-private extension AccountContextImpl {
-    func dismissWalletTonConnectController() {
-        let controller = self.walletTonConnectController
-        self.walletTonConnectController = nil
-        self.walletTonConnectPresentationId = nil
-        self.walletTonConnectPresentationToken = nil
-        self.walletTonConnectCompletion = nil
-        self.walletTonConnectDecisionDisposable.set(nil)
-        if let controller = controller as? WalletConnectScreen { controller.tonConnectClosed = nil }
-        if let controller = controller as? WalletTransferScreen { controller.tonConnectClosed = nil }
-        controller?.dismiss(animated: false)
-    }
-
-    func updateWalletTonConnectPresentation(_ state: WalletContext.TonConnectState) {
-        let isWalletAvailable = WalletConfiguration.with(appConfiguration: self.currentAppConfiguration.with { $0 }).isAvailable
-        self.walletTonConnectState = state
-        guard state.presentationEnabled else {
-            self.dismissWalletTonConnectController()
-            self.walletTonConnectDiagnosticController?.dismiss()
-            self.walletTonConnectDiagnosticController = nil
-            self.walletTonConnectDiagnosticId = nil
-            return
-        }
-        if self.walletTonConnectDiagnosticId != state.diagnostic?.id {
-            self.walletTonConnectDiagnosticController?.dismiss()
-            self.walletTonConnectDiagnosticController = nil
-            self.walletTonConnectDiagnosticId = nil
-        }
-        if isWalletAvailable, let diagnostic = state.diagnostic, self.walletTonConnectDiagnosticId != diagnostic.id {
-            self.walletTonConnectDiagnosticId = diagnostic.id
-            let strings = self.sharedContext.currentPresentationData.with { $0 }.strings
-            let actions: [TextAlertAction]
-            if let requestId = diagnostic.requestId, let walletContext = self.walletContext {
-                actions = [
-                    TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {
-                        walletContext.closeTonConnectPresentation(id: requestId)
-                    }),
-                    TextAlertAction(type: .defaultAction, title: strings.Wallet_Retry, action: {
-                        walletContext.retryTonConnectRequest(id: requestId)
-                    })
-                ]
-            } else {
-                let diagnosticId = diagnostic.id
-                actions = [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: { [weak self] in
-                    self?.walletContext?.dismissTonConnectDiagnostic(id: diagnosticId)
-                })]
-            }
-            let controller = textAlertController(context: self, title: nil, text: tonConnectFailureText(diagnostic.failure, strings: strings),
-                actions: actions, dismissOnOutsideTap: diagnostic.requestId == nil)
-            self.walletTonConnectDiagnosticController = controller
-            self.sharedContext.presentGlobalController(controller, nil)
-        }
-        guard let active = state.active, let walletContext = self.walletContext else {
-            self.dismissWalletTonConnectController()
-            return
-        }
-        if self.walletTonConnectPresentationId != nil && self.walletTonConnectPresentationId != active.id {
-            self.dismissWalletTonConnectController()
-        }
-        guard isWalletAvailable || self.walletTonConnectPresentationId == active.id else {
-            return
-        }
-        switch active.status {
-        case .invalidated:
-            self.dismissWalletTonConnectController()
-            walletContext.closeTonConnectPresentation(id: active.id)
-            return
-        case let .completed(decision):
-            if self.walletTonConnectCompletion != nil { return }
-            self.dismissWalletTonConnectController()
-            walletContext.closeTonConnectPresentation(id: active.id)
-            self.returnFromWalletTonConnect(decision.returnTarget)
-            return
-        case .ready, .processing:
-            break
-        }
-        if self.walletTonConnectDismissedId == active.id { return }
-        if self.walletTonConnectPresentationId == active.id, let controller = self.walletTonConnectController {
-            if let controller = controller as? WalletConnectScreen {
-                switch active.content {
-                case let .connect(request): controller.updateRequest(request)
-                default: break
-                }
-            }
-            controller.view.isUserInteractionEnabled = active.status != .processing
-            return
-        }
-        guard let rootController = self.sharedContext.mainWindow?.viewController as? NavigationController else {
-            return
-        }
-        let id = active.id
-        let token = UUID()
-        self.walletTonConnectPresentationId = id
-        self.walletTonConnectPresentationToken = token
-        self.walletTonConnectDismissedId = nil
-        let cancelled: () -> Void = { [weak self] in
-            guard let self, self.walletTonConnectPresentationToken == token else { return }
-            self.walletTonConnectDismissedId = id
-            self.walletTonConnectController = nil
-            self.walletTonConnectPresentationId = nil
-            self.walletTonConnectPresentationToken = nil
-            self.walletTonConnectCompletion = nil
-            self.walletTonConnectDecisionDisposable.set(nil)
-            walletContext.rejectTonConnectRequest(id: id)
-        }
-        let confirm: (@escaping (Result<Void, WalletContext.WalletError>) -> Void) -> Void = { [weak self] completion in
-            guard let self, self.walletTonConnectPresentationToken == token, self.walletTonConnectCompletion == nil else { return }
-            self.walletTonConnectCompletion = completion
-            self.walletTonConnectDecisionDisposable.set((walletContext.decideTonConnectRequest(id: id, approve: true)
-            |> deliverOnMainQueue).start(next: { [weak self] decision in
-                guard let self, self.walletTonConnectPresentationToken == token else { return }
-                let callback = self.walletTonConnectCompletion
-                self.walletTonConnectCompletion = nil
-                if decision.failure != nil {
-                    self.dismissWalletTonConnectController()
-                    walletContext.closeTonConnectPresentation(id: id)
-                } else {
-                    callback?(.success(()))
-                }
-            }, error: { [weak self] error in
-                guard let self, self.walletTonConnectPresentationToken == token else { return }
-                let callback = self.walletTonConnectCompletion
-                self.walletTonConnectCompletion = nil
-                callback?(.failure(error))
-            }))
-        }
-        let closed: () -> Void = { [weak self] in
-            guard let self, self.walletTonConnectPresentationToken == token else { return }
-            self.walletTonConnectController = nil
-            self.walletTonConnectPresentationId = nil
-            self.walletTonConnectPresentationToken = nil
-            self.walletTonConnectCompletion = nil
-            self.walletTonConnectDecisionDisposable.set(nil)
-            if let current = self.walletTonConnectState?.active, current.id == id,
-               case let .completed(decision) = current.status {
-                walletContext.closeTonConnectPresentation(id: id)
-                self.returnFromWalletTonConnect(decision.returnTarget)
-            }
-        }
-        let controller: ViewController
-        switch active.content {
-        case let .connect(request):
-            let screen = WalletConnectScreen(context: self, walletContext: walletContext, request: request, cancelled: cancelled, connect: confirm)
-            screen.tonConnectClosed = closed
-            controller = screen
-        case let .operation(request):
-            let screen = WalletTransferScreen(context: self, walletContext: walletContext, request: request, cancelled: cancelled, confirm: confirm)
-            screen.tonConnectClosed = closed
-            controller = screen
-        case let .signData(data):
-            let request = WalletContext.TonConnectOperationRequest(id: data.id, applicationName: data.applicationName,
-                domain: data.domain, icon: data.icon, method: .signData, messages: [], feeNanograms: nil,
-                validUntil: nil, relayerWillSubmit: false, needsWalletStateInit: false, warnings: [], actions: [], signData: data)
-            let screen = WalletTransferScreen(context: self, walletContext: walletContext, request: request, cancelled: cancelled, confirm: confirm)
-            screen.tonConnectClosed = closed
-            controller = screen
-        }
-        self.walletTonConnectController = controller
-        controller.view.isUserInteractionEnabled = active.status != .processing
-        rootController.pushViewController(controller)
-    }
-
-    func returnFromWalletTonConnect(_ target: WalletContext.TonConnectReturn) {
-        if case let .url(url) = target {
-            self.sharedContext.openExternalUrl(context: self, urlContext: .external, url: url, forceExternal: true,
-                presentationData: self.sharedContext.currentPresentationData.with { $0 }, navigationController: nil, dismissInput: {})
-        }
-    }
 }

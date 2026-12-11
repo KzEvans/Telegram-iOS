@@ -144,25 +144,7 @@ private class AdMessagesHistoryContextImpl {
         self.messageId = messageId
 
         self.stateValue = State(interPostInterval: nil, messages: [])
-
-        if messageId == nil {
-            self.state.set(CachedState.getCached(postbox: account.postbox, peerId: peerId)
-            |> mapToSignal { cachedState -> Signal<State, NoError> in
-                if let cachedState = cachedState, cachedState.timestamp >= Int32(Date().timeIntervalSince1970) - 5 * 60 {
-                    return account.postbox.transaction { transaction -> State in
-                        return State(interPostInterval: cachedState.interPostInterval, messages: cachedState.messages.compactMap { message -> Message? in
-                            return message.toMessage(peerId: peerId, transaction: transaction)
-                        })
-                    }
-                } else {
-                    return .single(State(interPostInterval: nil, messages: []))
-                }
-            })
-        }
-
-        if !activateManually {
-            self.activate()
-        }
+        self.state.set(.single(State(interPostInterval: nil, messages: [])))
     }
     
     deinit {
@@ -171,80 +153,13 @@ private class AdMessagesHistoryContextImpl {
     }
     
     func activate() {
-        if self.isActivated {
-            return
-        }
         self.isActivated = true
-        
-        let peerId = self.peerId
-        let accountPeerId = self.account.peerId
-        let account = self.account
-        let messageId = self.messageId
-        
-        let signal: Signal<(interPostInterval: Int32?, startDelay: Int32?, betweenDelay: Int32?, messages: [Message]), NoError> = account.postbox.transaction { transaction -> Api.InputPeer? in
-            return transaction.getPeer(peerId).flatMap(apiInputPeer)
-        }
-        |> mapToSignal { inputPeer -> Signal<(interPostInterval: Int32?, startDelay: Int32?, betweenDelay: Int32?, messages: [Message]), NoError> in
-            guard let inputPeer else {
-                return .single((nil, nil, nil, []))
-            }
-            var flags: Int32 = 0
-            if let _ = messageId {
-                flags |= (1 << 0)
-            }
-            return account.network.request(Api.functions.messages.getSponsoredMessages(flags: flags, peer: inputPeer, msgId: messageId?.id))
-            |> map(Optional.init)
-            |> `catch` { _ -> Signal<Api.messages.SponsoredMessages?, NoError> in
-                return .single(nil)
-            }
-            |> mapToSignal { result -> Signal<(interPostInterval: Int32?, startDelay: Int32?, betweenDelay: Int32?, messages: [Message]), NoError> in
-                guard let result = result else {
-                    return .single((nil, nil, nil, []))
-                }
-
-                return account.postbox.transaction { transaction -> (interPostInterval: Int32?, startDelay: Int32?, betweenDelay: Int32?, messages: [Message]) in
-                    switch result {
-                    case let .sponsoredMessages(sponsoredMessagesData):
-                        let (postsBetween, startDelay, betweenDelay, messages, chats, users) = (sponsoredMessagesData.postsBetween, sponsoredMessagesData.startDelay, sponsoredMessagesData.betweenDelay, sponsoredMessagesData.messages, sponsoredMessagesData.chats, sponsoredMessagesData.users)
-                        let parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: users)
-                        updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
-
-                        let parsedMessages = sponsoredMessageEntries(messages, mediaPeerId: peerId)
-
-                        if messageId == nil {
-                            CachedState.setCached(transaction: transaction, peerId: peerId, state: CachedState(timestamp: Int32(Date().timeIntervalSince1970), interPostInterval: postsBetween, messages: parsedMessages))
-                        }
-                        
-                        return (postsBetween, startDelay, betweenDelay, parsedMessages.compactMap { message -> Message? in
-                            return message.toMessage(peerId: peerId, transaction: transaction)
-                        })
-                    case .sponsoredMessagesEmpty:
-                        return (nil, nil, nil, [])
-                    }
-                }
-            }
-        }
-        
-        self.disposable.set((signal
-        |> deliverOn(self.queue)).start(next: { [weak self] interPostInterval, startDelay, betweenDelay, messages in
-            guard let strongSelf = self else {
-                return
-            }
-            strongSelf.stateValue = State(interPostInterval: interPostInterval, startDelay: startDelay, betweenDelay: betweenDelay, messages: messages)
-        }))
     }
 
     func markAsSeen(opaqueId: Data) {
-        let signal: Signal<Never, NoError> = self.account.network.request(Api.functions.messages.viewSponsoredMessage(randomId: Buffer(data: opaqueId)))
-        |> `catch` { _ -> Signal<Api.Bool, NoError> in
-            return .single(.boolFalse)
-        }
-        |> ignoreValues
-        self.maskAsSeenDisposables.set(signal.start(), forKey: opaqueId)
     }
     
     func markAction(opaqueId: Data, media: Bool, fullscreen: Bool) {
-        _internal_markAdAction(account: self.account, opaqueId: opaqueId, media: media, fullscreen: fullscreen)
     }
     
     func remove(opaqueId: Data) {

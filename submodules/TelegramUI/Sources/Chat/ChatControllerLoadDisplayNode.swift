@@ -23,7 +23,6 @@ import ContextUI
 import AlertUI
 import PresentationDataUtils
 import UndoUI
-import TelegramCallsUI
 import TelegramNotices
 import GameUI
 import ScreenCaptureDetection
@@ -2759,40 +2758,7 @@ extension ChatControllerImpl {
                     }
                 })
             }
-            // The call gate comes before the access prompts, so a press refused because of a call asks for nothing.
-            // The production stack asks `sharedContext.hasOngoingCall` alone, as it always has (never set today: its
-            // setters in SharedAccountContext are commented out); the concurrent session asks the call manager. Both
-            // signals hold a value, so this runs synchronously within the press.
-            let sessionAdmitsVoiceMessagesDuringCalls = strongSelf.context.sharedContext.mediaManager.audioSession.admitsVoiceMessagesDuringCalls
-            let hasPersonalCall: Signal<Bool, NoError>
-            if sessionAdmitsVoiceMessagesDuringCalls, let callManager = strongSelf.context.sharedContext.callManager {
-                hasPersonalCall = callManager.currentCallSignal |> map { $0 != nil }
-            } else {
-                hasPersonalCall = .single(false)
-            }
-            let _ = (combineLatest(strongSelf.context.sharedContext.hasOngoingCall.get(), hasPersonalCall)
-            |> take(1)
-            |> deliverOnMainQueue).startStandalone(next: { hasOngoingCallFlag, hasPersonalCall in
-                guard let strongSelf = self, strongSelf.beginMediaRecordingRequestId == requestId else {
-                    return
-                }
-                var isLiveStream = false
-                if let channel = strongSelf.presentationInterfaceState.renderedPeer?.peer as? TelegramChannel, case .broadcast = channel.info {
-                    isLiveStream = true
-                }
-                let refusal = mediaRecordingCallRefusal(isVideo: isVideo, hasOngoingCallFlag: hasOngoingCallFlag, hasPersonalCall: hasPersonalCall, hasActiveGroupCall: strongSelf.presentationInterfaceState.hasActiveGroupCall, isLiveStream: isLiveStream, sessionAdmitsVoiceMessagesDuringCalls: sessionAdmitsVoiceMessagesDuringCalls)
-                switch refusal {
-                case .none:
-                    authorizeAndBegin()
-                case .callVoiceMessage, .callVideoMessage:
-                    let text = refusal == .callVideoMessage ? strongSelf.presentationData.strings.Call_VideoMessageRecordingDisabledMessage : strongSelf.presentationData.strings.Call_RecordingDisabledMessage
-                    strongSelf.present(textAlertController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, title: strongSelf.presentationData.strings.Call_CallInProgressTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Common_OK, action: {
-                    })]), in: .window(.root))
-                case .groupCallVideoMessage:
-                    // Shown directly, not through `displayRestrictedInfo`, which reports the chat's bans first.
-                    strongSelf.presentMediaRecordingCallTooltip(text: isLiveStream ? strongSelf.presentationInterfaceState.strings.Conversation_LiveStreamVideoMessageRecordingRestricted : strongSelf.presentationInterfaceState.strings.Conversation_VoiceChatVideoMessageRecordingRestricted)
-                }
-            })
+            authorizeAndBegin()
         }, finishMediaRecording: { [weak self] action in
             guard let strongSelf = self else {
                 return
@@ -3637,14 +3603,6 @@ extension ChatControllerImpl {
                 })
                 strongSelf.saveInterfaceState()
                 
-                if let navigationController = strongSelf.navigationController as? NavigationController {
-                    for controller in navigationController.globalOverlayControllers {
-                        if controller is VoiceChatOverlayController {
-                            return
-                        }
-                    }
-                }
-                
                 var rect: CGRect? = strongSelf.chatDisplayNode.frameForInputPanelAccessoryButton(.silentPost(true))
                 if rect == nil {
                     rect = strongSelf.chatDisplayNode.frameForInputPanelAccessoryButton(.silentPost(false))
@@ -4443,28 +4401,7 @@ extension ChatControllerImpl {
                     }
                     return true
             }), in: .current)
-        }, openPremiumGift: { [weak self] in
-            guard let self, let peerId = self.chatLocation.peerId else {
-                return
-            }
-            
-            if peerId.namespace == Namespaces.Peer.CloudUser {
-                self.presentAttachmentMenu(subject: .gift)
-                Queue.mainQueue().after(0.5) {
-                    let _ = ApplicationSpecificNotice.incrementDismissedPremiumGiftSuggestion(accountManager: self.context.sharedContext.accountManager, peerId: peerId, timestamp: Int32(Date().timeIntervalSince1970)).startStandalone()
-                }
-            } else {
-                let controller = self.context.sharedContext.makeGiftOptionsController(context: self.context, peerId: peerId, premiumOptions: [], hasBirthday: false, completion: { [weak self] in
-                    guard let self, let peer = self.presentationInterfaceState.renderedPeer?.peer else {
-                        return
-                    }
-                    // No source: this completes on the gift screen, over the chat.
-                    self.context.sharedContext.pushPeerInfoController(context: self.context, peer: EnginePeer(peer), mode: .gifts, push: { [weak self] controller in
-                        self?.push(controller)
-                    })
-                })
-                self.push(controller)
-            }
+        }, openPremiumGift: {
         }, openSuggestPost: { [weak self] message, mode in
             guard let self else {
                 return
@@ -5515,26 +5452,9 @@ extension ChatControllerImpl {
             }
         }
         
-        self.hasActiveGroupCallDisposable?.dispose()
-        let hasActiveCalls: Signal<Bool, NoError>
-        if let callManager = self.context.sharedContext.callManager as? PresentationCallManagerImpl {
-            hasActiveCalls = callManager.hasActiveCalls
-            
-            self.hasActiveGroupCallDisposable = ((callManager.currentGroupCallSignal
-            |> map { call -> Bool in
-                return call != nil
-            }) |> deliverOnMainQueue).startStrict(next: { [weak self] hasActiveGroupCall in
-                self?.updateChatPresentationInterfaceState(animated: true, interactive: false, { state in
-                    return state.updatedHasActiveGroupCall(hasActiveGroupCall)
-                })
-            })
-        } else {
-            hasActiveCalls = .single(false)
-        }
-        
-        let shouldBeActive = combineLatest(self.context.sharedContext.mediaManager.audioSession.isPlaybackActive() |> deliverOnMainQueue, historyNode.hasVisiblePlayableItemNodes, hasActiveCalls)
-        |> mapToSignal { [weak self] isPlaybackActive, hasVisiblePlayableItemNodes, hasActiveCalls -> Signal<Bool, NoError> in
-            if hasVisiblePlayableItemNodes && !isPlaybackActive && !hasActiveCalls {
+        let shouldBeActive = combineLatest(self.context.sharedContext.mediaManager.audioSession.isPlaybackActive() |> deliverOnMainQueue, historyNode.hasVisiblePlayableItemNodes)
+        |> mapToSignal { [weak self] isPlaybackActive, hasVisiblePlayableItemNodes -> Signal<Bool, NoError> in
+            if hasVisiblePlayableItemNodes && !isPlaybackActive {
                 return Signal<Bool, NoError> { [weak self] subscriber in
                     guard let strongSelf = self else {
                         subscriber.putCompletion()

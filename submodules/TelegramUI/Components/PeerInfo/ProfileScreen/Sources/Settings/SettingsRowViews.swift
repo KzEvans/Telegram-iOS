@@ -11,8 +11,6 @@ import ItemListUI
 import ItemListPeerItem
 import PhoneNumberFormat
 import SettingsModel
-import WalletContext
-import NewsFeedSupport
 import DeviceAccess
 
 /// What a Settings row's tap does (today's `PeerInfoInteraction` calls from `PeerInfoSettingsItems.swift`).
@@ -40,16 +38,6 @@ enum SettingsRowBuilder {
     }
 
     /// Money's label: the balance padded to two decimals (today's).
-    static func walletBalanceText(_ balance: Int64, fontSize: CGFloat, color: UIColor, dateTimeFormat: PresentationDateTimeFormat) -> NSAttributedString {
-        var formatted = formatTonAmountText(balance, dateTimeFormat: dateTimeFormat)
-        if let decimalRange = formatted.range(of: dateTimeFormat.decimalSeparator) {
-            let fractionalDigitsCount = formatted[decimalRange.upperBound...].count
-            formatted += String(repeating: "0", count: max(0, 2 - fractionalDigitsCount))
-        } else {
-            formatted += dateTimeFormat.decimalSeparator + "00"
-        }
-        return balanceText(formatted, fontSize: fontSize, color: color, dateTimeFormat: dateTimeFormat)
-    }
 
     static func build(sections model: [(section: SettingsSection, rows: [SettingsRow])], data: PeerInfoScreenData, context: AccountContext, presentationData: PresentationData, rowsContext c: ProfileBotRowsContext, botIcons: [EnginePeer.Id: UIImage], openFaq: @escaping (String) -> Void, accountInteraction: (AccountRecordId) -> ProfileMemberRowContent.ItemInteraction?, contents: inout [String: ProfileInfoRowCustomContent]) -> SettingsCardRows {
         let strings = presentationData.strings
@@ -167,14 +155,8 @@ enum SettingsRowBuilder {
                     cardRows.append(ProfileScreenComponent.disclosureRow(id: id, icon: botIcons[bot.peer.id] ?? UIImage(), title: bot.shortName, value: .none, titleBadge: titleBadge, rowsContext: c, contents: &contents))
                 case .myProfile:
                     cardRows.append(disclosure("myProfile", icon: PresentationResourcesSettings.myProfile, title: strings.Settings_MyProfile, destination: .profile))
-                case let .wallet(showsBalance):
-                    let value: ProfileDisclosureRowContent.Value
-                    if showsBalance, let balance = data.globalSettings?.walletBalance {
-                        value = .attributed(walletBalanceText(balance, fontSize: c.fontSize, color: c.colors.label, dateTimeFormat: dateTimeFormat))
-                    } else {
-                        value = .none
-                    }
-                    cardRows.append(disclosure("wallet", icon: PresentationResourcesSettings.money, title: strings.Settings_Money, value: value, titleBadge: ProfileDisclosureRowContent.TitleBadge(text: strings.Settings_New, color: theme.list.itemCheckColors.fillColor), destination: .wallet))
+                case .wallet:
+                    continue
                 case let .proxy(state):
                     let label: String
                     switch state {
@@ -190,8 +172,6 @@ enum SettingsRowBuilder {
                     cardRows.append(disclosure("proxy", icon: PresentationResourcesSettings.proxy, title: strings.Settings_Proxy, value: .text(label), destination: .proxy))
                 case .savedMessages:
                     cardRows.append(disclosure("savedMessages", icon: PresentationResourcesSettings.savedMessages, title: strings.Settings_SavedMessages, destination: .savedMessages))
-                case .recentCalls:
-                    cardRows.append(disclosure("recentCalls", icon: PresentationResourcesSettings.recentCalls, title: strings.CallSettings_RecentCalls, destination: .recentCalls))
                 case let .contacts(warning):
                     cardRows.append(disclosure("contacts", icon: PresentationResourcesSettings.contacts, title: strings.Contacts_Title, value: warning ? .roundBadge("!", theme.list.itemDestructiveColor) : .none, destination: .contacts))
                 case let .devices(label):
@@ -236,8 +216,6 @@ enum SettingsRowBuilder {
                     cardRows.append(disclosure("ton", icon: PresentationResourcesSettings.gramEarnings, title: strings.Settings_MyTon, value: value, destination: .ton))
                 case .business:
                     cardRows.append(disclosure("business", icon: PresentationResourcesSettings.business, title: strings.Settings_Business, destination: .businessSetup))
-                case .sendGift:
-                    cardRows.append(disclosure("sendGift", icon: PresentationResourcesSettings.premiumGift, title: strings.Settings_SendGift, destination: .premiumGift))
                 case .passport:
                     cardRows.append(disclosure("passport", icon: PresentationResourcesSettings.passport, title: strings.Settings_Passport, destination: .passport))
                 case .watch:
@@ -277,8 +255,6 @@ func settingsFacts(data: PeerInfoScreenData, context: AccountContext) -> Setting
         }
         f.suggestion = settingsSuggestion(gracePremium: settings.premiumGracePeriod, validatePhone: settings.suggestPhoneNumberConfirmation && isUser, validatePassword: settings.suggestPasswordConfirmation, setupPassword: settings.suggestPasswordSetup)
         f.otherAccounts = settings.accountsAndPeers.map { SettingsAccount(id: $0.0.account.id.int64, unread: $0.2) }
-        f.walletAvailable = WalletConfiguration.with(appConfiguration: appConfiguration).isAvailable
-        f.walletBalanceNano = settings.walletBalance
         if !settings.proxySettings.servers.isEmpty {
             if settings.proxySettings.enabled, let activeServer = settings.proxySettings.activeServer {
                 switch activeServer.connection {
@@ -301,12 +277,6 @@ func settingsFacts(data: PeerInfoScreenData, context: AccountContext) -> Setting
         f.hasPassport = settings.hasPassport
         f.hasWatchApp = settings.hasWatchApp
     }
-    // Premium from the settings data's account peer, as `f.isPremium`: `context.isPremium` follows it later.
-    var isAccountPremium = context.isPremium
-    if case let .user(user) = data.peer {
-        isAccountPremium = user.isPremium
-    }
-    f.newsFeedEnabled = isNewsFeedEnabled(appConfiguration: appConfiguration, isPremium: isAccountPremium)
     #if DEBUG
     // `SIMCTL_CHILD_TG_SETTINGS_V2_FAKE_ROWS=1`: a password check's notice and this account again as another account (its
     // actions only log), to see those rows on a simulator with one account and no suggestion.
@@ -347,8 +317,6 @@ struct SettingsRowsKey: Equatable {
             return "setEmojiStatus"
         case .photo:
             return "photo"
-        case .wallet:
-            return "wallet"
         case .proxy:
             return "proxy"
         case .contacts:

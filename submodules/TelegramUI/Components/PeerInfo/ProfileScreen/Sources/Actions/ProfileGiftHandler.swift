@@ -5,7 +5,6 @@ import SwiftSignalKit
 import TelegramCore
 import TelegramStringFormatting
 import AccountContext
-import WalletSendScreen
 import ProfileModel
 
 /// Gifts and money (report I §3, items 4, 5): today's `openPremiumGift` and the Send Money item.
@@ -20,8 +19,6 @@ final class ProfileGiftHandler: ProfileActionHandler {
         switch action {
         case .sendGift:
             self.openGiftOptions()
-        case .sendMoney:
-            self.openSendMoney()
         default:
             return false
         }
@@ -49,25 +46,5 @@ final class ProfileGiftHandler: ProfileActionHandler {
             }
         })
         environment.push(giftsController)
-    }
-
-    /// The wallet's send screen for the user (offered only with a wallet context); a sent transfer opens the chat at its
-    /// end.
-    private func openSendMoney() {
-        let environment = self.environment
-        let context = environment.context
-        guard let peer = environment.userPeer, let walletContext = context.walletContext else {
-            return
-        }
-        let sendController = WalletSendScreen(context: context, updatedPresentationData: environment.updatedPresentationData, useDefaultAccent: false, peer: peer, walletContext: walletContext, allowOpenRecipientChat: false, completed: { [weak environment] in
-            guard let navigationController = environment?.navigationController else {
-                return
-            }
-            context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer), keepStack: .default, useExisting: true, completion: { chatController in
-                chatController.scrollToEndOfHistory()
-            }))
-        })
-        sendController.navigationPresentation = .modal
-        environment.push(sendController)
     }
 }

@@ -27,9 +27,7 @@ import PresentationDataUtils
 import BalanceNeededScreen
 import GlassBarButtonComponent
 import GlassBackgroundComponent
-import WalletContext
 import PlainButtonComponent
-import PeerWalletScreen
 
 private let amountTag = GenericComponentViewTag()
 
@@ -604,14 +602,8 @@ private final class SheetContent: CombinedComponent {
                             }
                         },
                         tapAction: { _, _ in
-                            if let controller = controller() as? StarsWithdrawScreen, let navigationController = controller.navigationController as? NavigationController {
+                            if let controller = controller() as? StarsWithdrawScreen {
                                 controller.view.endEditing(true)
-                                if let address = component.context.walletContext?.stateValue.walletAddress {
-                                    // Deposit: the wallet's address to top it up.
-                                    navigationController.pushViewController(component.context.sharedContext.makeWalletReceiveScreen(context: component.context, address: address), animated: true)
-                                } else {
-                                    navigationController.pushViewController(component.context.sharedContext.makeWalletScreen(context: component.context, opensCollectibles: false), animated: true)
-                                }
                             }
                         }
                     )), reserve: descriptionFooter))
@@ -1335,21 +1327,6 @@ private final class SheetContent: CombinedComponent {
                 }
             }
             
-            if case .starGiftOnchainOffer = self.mode, let walletContext = component.context.walletContext {
-                self.walletBalance = walletContext.stateValue.balance.currentValue.flatMap { StarsAmount(value: $0, nanos: 0) }
-                self.walletStateDisposable = (walletContext.state
-                |> map { state -> Int64? in
-                    return state.balance.currentValue
-                }
-                |> distinctUntilChanged
-                |> deliverOnMainQueue).startStrict(next: { [weak self] balance in
-                    guard let self else {
-                        return
-                    }
-                    self.walletBalance = balance.flatMap { StarsAmount(value: $0, nanos: 0) }
-                    self.updated()
-                })
-            }
             
             if case let .starGiftResell(giftToMatch, update, _) = self.mode {
                 let resaleConfiguration = StarsSubscriptionConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 })
@@ -1433,22 +1410,6 @@ private final class StarsWithdrawSheetComponent: CombinedComponent {
         
         init(context: AccountContext, mode: StarsWithdrawScreen.Mode) {
             super.init()
-            
-            if case .starGiftOnchainOffer = mode, let walletContext = context.walletContext {
-                self.walletBalance = walletContext.stateValue.balance.currentValue
-                self.walletStateDisposable = (walletContext.state
-                |> map { state -> Int64? in
-                    return state.balance.currentValue
-                }
-                |> distinctUntilChanged
-                |> deliverOnMainQueue).startStrict(next: { [weak self] balance in
-                    guard let self else {
-                        return
-                    }
-                    self.walletBalance = balance
-                    self.updated(transition: .immediate)
-                })
-            }
         }
         
         deinit {
@@ -1634,20 +1595,6 @@ public final class StarsWithdrawScreen: ViewControllerComponentContainer {
     
     /// Opens the user's wallet card out of the balance button above the sheet, as the profile's balance does.
     fileprivate func openWallet(sourceView: UIView?) {
-        let context = self.context
-        let _ = (combineLatest(
-            context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId)),
-            context.engine.wallet.card() |> take(1)
-        )
-        |> deliverOnMainQueue).startStandalone(next: { [weak self, weak sourceView] peer, card in
-            guard let self, let peer else {
-                return
-            }
-            let screen = PeerWalletScreen(context: context, peer: peer, card: card, sourceView: sourceView, sendMoney: { peerWalletScreen in
-                peerWalletScreen.openScreen(context.sharedContext.makeWalletScreen(context: context))
-            })
-            self.push(screen)
-        })
     }
     
     func presentMinAmountTooltip(_ minAmount: Int64, currency: CurrencyAmount.Currency) {

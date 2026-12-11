@@ -5,7 +5,6 @@ import TelegramCore
 import TelegramStringFormatting
 import AccountContext
 import TelegramUIPreferences
-import TelegramCallsUI
 import Display
 import UndoUI
 
@@ -339,7 +338,6 @@ public final class GlobalControlPanelsContext {
                 
                 let suggestedChatListNoticeSignal: Signal<ChatListNotice?, NoError> = combineLatest(
                     context.engine.notices.getServerProvidedSuggestions(),
-                    context.engine.notices.getServerDismissedSuggestions(),
                     needsPasswordSetup,
                     newSessionReviews(postbox: context.account.postbox),
                     newBotConnectionReviews(postbox: context.account.postbox),
@@ -347,11 +345,10 @@ public final class GlobalControlPanelsContext {
                         TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId),
                         TelegramEngine.EngineData.Item.Peer.Birthday(id: context.account.peerId)
                     ),
-                    context.account.stateManager.contactBirthdays,
                     starsSubscriptionsContextPromise.get(),
                     accountFreezeConfiguration
                 )
-                |> mapToSignal { suggestions, dismissedSuggestions, needsPasswordSetup, newSessionReviews, newBotConnectionReviews, data, birthdays, starsSubscriptionsContext, accountFreezeConfiguration -> Signal<ChatListNotice?, NoError> in
+                |> mapToSignal { suggestions, needsPasswordSetup, newSessionReviews, newBotConnectionReviews, data, starsSubscriptionsContext, accountFreezeConfiguration -> Signal<ChatListNotice?, NoError> in
                     let (accountPeer, birthday) = data
                     
                     if let newSessionReview = newSessionReviews.first {
@@ -371,22 +368,6 @@ public final class GlobalControlPanelsContext {
                     }
                     if suggestions.contains(.setupPassword), needsPasswordSetup == true {
                         return .single(.setupPassword)
-                    }
-                    
-                    let currentDate = Date()
-                    let currentTimeZone = TimeZone.current
-                    var todayBirthdayPeerIds: [EnginePeer.Id] = []
-                    for (peerId, birthday) in birthdays {
-                        if relativeDateForBirthday(birthday, relativeTo: currentDate, timeZone: currentTimeZone) == .today {
-                            todayBirthdayPeerIds.append(peerId)
-                        }
-                    }
-                    todayBirthdayPeerIds.sort { lhs, rhs in
-                        return lhs < rhs
-                    }
-                    
-                    if dismissedSuggestions.contains(ServerProvidedSuggestion.todayBirthdays.id) {
-                        todayBirthdayPeerIds = []
                     }
                     
                     if let _ = accountFreezeConfiguration.freezeUntilDate {
@@ -412,8 +393,6 @@ public final class GlobalControlPanelsContext {
                         return .single(.setupPhoto(accountPeer))
                     } else if suggestions.contains(.gracePremium) {
                         return .single(.premiumGrace)
-                    } else if suggestions.contains(.xmasPremiumGift) {
-                        return .single(.xmasPremiumGift)
                     } else if suggestions.contains(.annualPremium) || suggestions.contains(.upgradePremium) || suggestions.contains(.restorePremium), let inAppPurchaseManager = context.inAppPurchaseManager {
                         return inAppPurchaseManager.availableProducts
                         |> map { products -> ChatListNotice? in
@@ -454,19 +433,6 @@ public final class GlobalControlPanelsContext {
                                 return nil
                             }
                         }
-                    } else if !todayBirthdayPeerIds.isEmpty {
-                        return context.engine.data.get(
-                            EngineDataMap(todayBirthdayPeerIds.map(TelegramEngine.EngineData.Item.Peer.Peer.init(id:)))
-                        )
-                        |> map { result -> ChatListNotice? in
-                            var todayBirthdayPeers: [EnginePeer] = []
-                            for (peerId, _) in birthdays {
-                                if let maybePeer = result[peerId], let peer = maybePeer {
-                                    todayBirthdayPeers.append(peer)
-                                }
-                            }
-                            return .birthdayPremiumGift(peers: todayBirthdayPeers, birthdays: birthdays)
-                        }
                     } else if suggestions.contains(.setupBirthday) && birthday == nil {
                         return .single(.setupBirthday)
                     } else if case let .link(id, url, title, subtitle) = suggestions.first(where: { if case .link = $0 { return true } else { return false} }) {
@@ -484,112 +450,6 @@ public final class GlobalControlPanelsContext {
                     }
                     if self.chatListNotice != chatListNotice {
                         self.chatListNotice = chatListNotice
-                        self.notifyStateUpdated()
-                    }
-                })
-            }
-            
-            if let callManager = context.sharedContext.callManager, let peerId = groupCalls {
-                let currentGroupCall: Signal<PresentationGroupCall?, NoError> = callManager.currentGroupCallSignal
-                |> distinctUntilChanged(isEqual: { lhs, rhs in
-                    return lhs == rhs
-                })
-                |> map { call -> PresentationGroupCall? in
-                    guard case let .group(call) = call else {
-                        return nil
-                    }
-                    guard call.peerId == peerId && call.account.peerId == context.account.peerId else {
-                        return nil
-                    }
-                    return call
-                }
-                
-                let availableGroupCall: Signal<AccountGroupCallContextImpl.GroupCallPanelData?, NoError>
-                if let peerId = groupCalls {
-                    availableGroupCall = context.account.viewTracker.peerView(peerId)
-                    |> map { peerView -> (CachedChannelData.ActiveCall?, EnginePeer?) in
-                        let peer = peerView.peers[peerId].flatMap(EnginePeer.init)
-                        if let cachedData = peerView.cachedData as? CachedChannelData {
-                            return (cachedData.activeCall, peer)
-                        } else if let cachedData = peerView.cachedData as? CachedGroupData {
-                            return (cachedData.activeCall, peer)
-                        } else {
-                            return (nil, peer)
-                        }
-                    }
-                    |> distinctUntilChanged(isEqual: { lhs, rhs in
-                        return lhs.0 == rhs.0
-                    })
-                    |> mapToSignal { [context] activeCall, peer -> Signal<AccountGroupCallContextImpl.GroupCallPanelData?, NoError> in
-                        guard let activeCall = activeCall else {
-                            return .single(nil)
-                        }
-
-                        var isChannel = false
-                        if let peer = peer, case let .channel(channel) = peer, case .broadcast = channel.info {
-                            isChannel = true
-                        }
-                        
-                        return Signal { [weak context] subscriber in
-                            guard let context = context, let callContextCache = context.cachedGroupCallContexts as? AccountGroupCallContextCacheImpl else {
-                                return EmptyDisposable
-                            }
-                            
-                            let disposable = MetaDisposable()
-                            
-                            callContextCache.impl.syncWith { impl in
-                                let callContext = impl.get(account: context.account, engine: context.engine, peerId: peerId, isChannel: isChannel, call: EngineGroupCallDescription(activeCall))
-                                disposable.set((callContext.context.panelData
-                                |> deliverOnMainQueue).start(next: { panelData in
-                                    callContext.keep()
-                                    var updatedPanelData = panelData
-                                    if let panelData {
-                                        var updatedInfo = panelData.info
-                                        updatedInfo.subscribedToScheduled = activeCall.subscribedToScheduled
-                                        updatedPanelData = panelData.withInfo(updatedInfo)
-                                    }
-                                    subscriber.putNext(updatedPanelData)
-                                }))
-                            }
-                            
-                            return ActionDisposable {
-                                disposable.dispose()
-                            }
-                        }
-                        |> runOn(.mainQueue())
-                    }
-                } else {
-                    availableGroupCall = .single(nil)
-                }
-                
-                let previousCurrentGroupCall = Atomic<PresentationGroupCall?>(value: nil)
-                self.currentGroupCallDisposable = combineLatest(queue: .mainQueue(), availableGroupCall, currentGroupCall).start(next: { [weak self] availableState, currentGroupCall in
-                    guard let self else {
-                        return
-                    }
-                    
-                    let previousCurrentGroupCall = previousCurrentGroupCall.swap(currentGroupCall)
-                    
-                    let panelData: AccountGroupCallContextImpl.GroupCallPanelData?
-                    if previousCurrentGroupCall != nil && currentGroupCall == nil && availableState?.participantCount == 1 {
-                        panelData = nil
-                    } else {
-                        panelData = currentGroupCall != nil || (availableState?.participantCount == 0 && availableState?.info.scheduleTimestamp == nil && availableState?.info.isStream == false) ? nil : availableState
-                    }
-                    
-                    let groupCall = panelData.flatMap { panelData in
-                        return GroupCall(
-                            peerId: panelData.peerId,
-                            isChannel: panelData.isChannel,
-                            info: panelData.info,
-                            topParticipants: panelData.topParticipants,
-                            participantCount: panelData.participantCount,
-                            activeSpeakers: panelData.activeSpeakers,
-                            groupCall: panelData.groupCall
-                        )
-                    }
-                    if self.groupCall != groupCall {
-                        self.groupCall = groupCall
                         self.notifyStateUpdated()
                     }
                 })

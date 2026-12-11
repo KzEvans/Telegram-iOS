@@ -7,7 +7,6 @@ import TelegramPresentationData
 import AccountContext
 import SettingsUI
 import PeerInfoStoryGridScreen
-import CallListUI
 import ContactListUI
 import PassportUI
 import AccountUtils
@@ -16,7 +15,6 @@ import PremiumUI
 import PresentationDataUtils
 import PasswordSetupUI
 import InstantPageCache
-import WalletContext
 import UndoUI
 import PeerNameColorScreen
 import SettingsModel
@@ -30,7 +28,6 @@ enum SettingsDestination {
     case profile
     case stories
     case savedMessages
-    case recentCalls
     case contacts
     case devices
     case chatFolders
@@ -60,7 +57,6 @@ enum SettingsDestination {
     case premiumManagement
     case stars
     case ton
-    case wallet
 }
 
 /// Today's Settings destinations (`PeerInfoScreenSettingsActions.swift`'s `openSettings(section:)`, ported to the Settings
@@ -150,8 +146,6 @@ extension SettingsScreen {
                 }
                 context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer)))
             })
-        case .recentCalls:
-            self.trimPush(CallListController(context: context, mode: .navigation))
         case .contacts:
             self.trimPush(ContactsController(context: context, mode: .navigation))
         case .devices:
@@ -316,31 +310,7 @@ extension SettingsScreen {
             if let tonContext = self.tonContext {
                 self.trimPush(context.sharedContext.makeStarsTransactionsScreen(context: context, starsContext: tonContext))
             }
-        case .wallet:
-            guard WalletConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isAvailable else {
-                // `wallet_available` can be stale: the server is asked once before saying so (e777572b6c).
-                if self.isRefreshingWalletAvailability {
-                    return
-                }
-                self.isRefreshingWalletAvailability = true
-                let _ = (context.engine.accountData.refreshedAppConfiguration()
-                |> map(Optional.init)
-                |> timeout(5.0, queue: Queue.mainQueue(), alternate: .single(nil))
-                |> deliverOnMainQueue).start(next: { [weak self] appConfiguration in
-                    guard let self else {
-                        return
-                    }
-                    self.isRefreshingWalletAvailability = false
-                    if let appConfiguration, WalletConfiguration.with(appConfiguration: appConfiguration).isAvailable {
-                        let _ = context.currentAppConfiguration.swap(appConfiguration)
-                        self.trimPush(context.sharedContext.makeWalletScreen(context: context))
-                    } else {
-                        self.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: nil, text: self.presentationData.strings.Wallet_Unavailable, timeout: nil, customUndoText: nil), action: { _ in return false }), in: .window(.root))
-                    }
-                })
-                return
-            }
-            self.trimPush(context.sharedContext.makeWalletScreen(context: context))
+
         }
     }
 

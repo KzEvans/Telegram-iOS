@@ -519,7 +519,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     public enum RightAction {
         case empty
         case stars(count: Int, isFilled: Bool, action: (UIView) -> Void, longPressAction: ((UIView) -> Void)?)
-        case liveMicrophone(call: AnyObject?, action: (UIView) -> Void)
     }
     
     public var customPlaceholder: String?
@@ -527,7 +526,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     public var customLeftAction: LeftAction?
     public var customSecondaryLeftAction: LeftAction?
     public var customRightAction: RightAction?
-    public var customSecondaryRightAction: RightAction?
     public var customSendColor: UIColor?
     public var customSendIsDisabled: Bool = false
     public var customInputTextMaxLength: Int?
@@ -535,7 +533,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     public var allowConsecutiveNewlines = true
     
     private var starReactionButton: ComponentView<Empty>?
-    private var liveMicrophoneButton: ComponentView<Empty>?
     private var settingsButton: ComponentView<Empty>?
     
     public func insertText(text: NSAttributedString) {
@@ -3038,37 +3035,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
         }
         
-        var liveMicrophoneButtonSize: CGSize?
-        if let customSecondaryRightAction = self.customSecondaryRightAction, case let .liveMicrophone(call, _) = customSecondaryRightAction {
-            let liveMicrophoneButton: ComponentView<Empty>
-            var liveMicrophoneButtonTransition = transition
-            if let current = self.liveMicrophoneButton {
-                liveMicrophoneButton = current
-            } else {
-                liveMicrophoneButton = ComponentView()
-                self.liveMicrophoneButton = liveMicrophoneButton
-                liveMicrophoneButtonTransition = .immediate
-            }
-            liveMicrophoneButtonSize = liveMicrophoneButton.update(
-                transition: ComponentTransition(liveMicrophoneButtonTransition),
-                component: AnyComponent(LiveMicrophoneButtonComponent(
-                    theme: interfaceState.theme,
-                    strings: interfaceState.strings,
-                    call: call
-                )),
-                environment: {},
-                containerSize: CGSize(width: 40.0, height: 40.0)
-            )
-        } else if let liveMicrophoneButton = self.liveMicrophoneButton {
-            self.liveMicrophoneButton = nil
-            if let liveMicrophoneButtonView = liveMicrophoneButton.view {
-                transition.updateAlpha(layer: liveMicrophoneButtonView.layer, alpha: 0.0, completion: { [weak liveMicrophoneButtonView] _ in
-                    liveMicrophoneButtonView?.removeFromSuperview()
-                })
-                transition.updateTransformScale(layer: liveMicrophoneButtonView.layer, scale: 0.001)
-            }
-        }
-        
         let baseWidth = width - leftInset - leftMenuInset - rightInset - rightSlowModeInset
         let (accessoryButtonsWidth, textFieldHeight, isTextFieldOverflow) = self.calculateTextFieldMetrics(width: baseWidth, sendActionControlsWidth: sendActionButtonsSize.width, maxHeight: maxHeight, metrics: metrics, bottomInset: bottomInset, interfaceState: interfaceState)
         var panelHeight = self.panelHeight(textFieldHeight: textFieldHeight, metrics: metrics, bottomInset: bottomInset)
@@ -3115,12 +3081,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         } else {
             if let customRightAction = self.customRightAction, case .empty = customRightAction {
                 textFieldInsets.right = 8.0
-            } else if let starReactionButtonSize, let liveMicrophoneButtonSize {
-                textFieldInsets.right = 14.0 + starReactionButtonSize.width + 6.0 + liveMicrophoneButtonSize.width
             } else if let starReactionButtonSize {
                 textFieldInsets.right = 14.0 + starReactionButtonSize.width
-            } else if let liveMicrophoneButtonSize {
-                textFieldInsets.right = 14.0 + liveMicrophoneButtonSize.width + 6.0 + liveMicrophoneButtonSize.width
             } else {
                 textFieldInsets.right = 54.0
             }
@@ -4125,28 +4087,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             self.mediaActionButtons.updateAbsoluteRect(CGRect(x: rect.origin.x + mediaActionButtonsFrame.origin.x, y: rect.origin.y + mediaActionButtonsFrame.origin.y, width: mediaActionButtonsFrame.width, height: mediaActionButtonsFrame.height), within: containerSize, transition: transition)
         }
         
-        var nextRightActionButtonX: CGFloat = textInputContainerBackgroundFrame.maxX + 6.0
-        if let liveMicrophoneButtonView = self.liveMicrophoneButton?.view, let liveMicrophoneButtonSize {
-            var liveMicrophoneButtonFrame = CGRect(origin: CGPoint(x: nextRightActionButtonX, y: textInputContainerBackgroundFrame.maxY - liveMicrophoneButtonSize.height), size: liveMicrophoneButtonSize)
-            nextRightActionButtonX += 6.0 + liveMicrophoneButtonSize.width
-            if inputHasText || self.extendedSearchLayout || hasMediaDraft {
-                liveMicrophoneButtonFrame.origin.x = width + 8.0
-            }
-            
-            if liveMicrophoneButtonView.superview == nil {
-                self.view.addSubview(liveMicrophoneButtonView)
-                if transition.isAnimated {
-                    liveMicrophoneButtonView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
-                    transition.animateTransformScale(view: liveMicrophoneButtonView, from: 0.001)
-                    liveMicrophoneButtonView.frame = liveMicrophoneButtonFrame
-                }
-            }
-            transition.updateFrame(view: liveMicrophoneButtonView, frame: liveMicrophoneButtonFrame)
-        }
-        
         if let starReactionButtonView = self.starReactionButton?.view, let starReactionButtonSize {
-            var starReactionButtonFrame = CGRect(origin: CGPoint(x: nextRightActionButtonX, y: textInputContainerBackgroundFrame.maxY - starReactionButtonSize.height), size: starReactionButtonSize)
-            nextRightActionButtonX += 6.0 + starReactionButtonSize.width
+            var starReactionButtonFrame = CGRect(origin: CGPoint(x: textInputContainerBackgroundFrame.maxX + 6.0, y: textInputContainerBackgroundFrame.maxY - starReactionButtonSize.height), size: starReactionButtonSize)
             if inputHasText || self.extendedSearchLayout || hasMediaDraft {
                 starReactionButtonFrame.origin.x = width + 8.0
             }

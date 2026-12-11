@@ -25,7 +25,6 @@ import AnimationCache
 import MultiAnimationRenderer
 import Photos
 import TextFormat
-import WalletContext
 import Postbox
 import AccountContext
 
@@ -56,9 +55,6 @@ extension HarnessAccountContext {
     }
     public var tonContext : StarsContext? {
         fatalError("harness: AccountContext.tonContext is not provided")
-    }
-    public var walletContext : WalletContext? {
-        fatalError("harness: AccountContext.walletContext is not provided")
     }
     public var giftAuctionsManager : GiftAuctionsManager? {
         fatalError("harness: AccountContext.giftAuctionsManager is not provided")

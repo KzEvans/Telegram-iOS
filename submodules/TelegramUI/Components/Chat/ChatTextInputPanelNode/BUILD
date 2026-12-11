@@ -14,7 +14,7 @@ swift_library(
     module_name = "ChatTextInputPanelNode",
     srcs = glob([
         "Sources/**/*.swift",
-    ]),
+    ], exclude = ["Sources/LiveMicrophoneButtonComponent.swift"]),
     copts = [
         "-warnings-as-errors",
     ],
@@ -81,7 +81,6 @@ swift_library(
         "//submodules/TelegramUI/Components/AnimatedTextComponent",
         "//submodules/TelegramUI/Components/RasterizedCompositionComponent",
         "//submodules/TelegramUI/Components/StarsParticleEffect",
-        "//submodules/TelegramUI/Components/Calls/VideoChatMicButtonComponent",
         "//submodules/TelegramUI/Components/Chat/ChatInputDictation",
         "//submodules/AppBundle",
         "//submodules/TelegramUI/Components/RichTextEditor:RichTextEditorUIKit",

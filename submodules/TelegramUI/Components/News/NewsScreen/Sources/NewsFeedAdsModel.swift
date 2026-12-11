@@ -1,15 +1,7 @@
 import Foundation
-import SwiftSignalKit
-import TelegramCore
 import NewsFeedSupport
 
-/// One feed's sponsored posts on this screen (layer 236, the design of 2026-11-30), shared by For you's and Added's
-/// bindings: the feed's ads context's latest answer, the ads the user has seen (`markShown`), which keep their posts
-/// through newer answers, and the ads reported or hidden, which never come back.
 final class NewsFeedAdsModel {
-    private let context: FeedSponsoredMessagesContext
-    private var slots = NewsAdSlots(firstAfterPosts: nil, postsBetween: nil)
-    private var answer: [NewsFeedAd] = []
     /// Every ad an answer brought, by opaque id: a shown ad stays placed after a newer answer drops it.
     private var known: [Data: NewsFeedAd] = [:]
     private var removedAdIds = Set<Data>()
@@ -20,56 +12,18 @@ final class NewsFeedAdsModel {
     private var lastPosts: [AnyHashable] = []
     /// The ads the last pass placed, by row identity.
     private(set) var placedAds: [NewsAdIdentity: NewsFeedAd] = [:]
-    private var stateDisposable: Disposable?
-    /// A new answer (or the first): the rows need a pass.
-    var updated: (() -> Void)?
-
-    init(engine: TelegramEngine, feed: EngineFeedSponsoredMessagesFeed) {
-        // Held until News is first shown (`releaseRequests()`), as the feeds are.
-        self.context = engine.feed.sponsoredMessagesContext(feed: feed, requestsHeld: true)
-        self.stateDisposable = (self.context.state
-        |> deliverOnMainQueue).start(next: { [weak self] state in
-            guard let self else {
-                return
-            }
-            self.slots = NewsAdSlots(firstAfterPosts: state.firstAfterPosts, postsBetween: state.postsBetween)
-            self.answer = state.messages.map { NewsFeedAd(message: $0, isDebugFixture: false) }
-            for ad in self.answer {
-                if let opaqueId = ad.attribute?.opaqueId {
-                    self.known[opaqueId] = ad
-                }
-            }
-            self.updated?()
-        })
-    }
-
-    deinit {
-        self.stateDisposable?.dispose()
-    }
-
-    func releaseRequests() {
-        self.context.releaseRequests()
-    }
-
-    /// The feed refreshed (or reloaded): its ads are asked for again.
-    func refresh() {
-        self.context.refresh()
-    }
 
     /// The rows were replaced (Reload Feed, Added's jump): no seen ad keeps a post that is gone.
     func clearShown() {
         self.shown.removeAll()
     }
 
-    /// Reported or hidden: gone for the screen's lifetime, and from the feed's cache. False when it already was.
+    /// Reported or hidden: gone for the screen's lifetime. False when it already was.
     func remove(opaqueId: Data) -> Bool {
         guard self.removedAdIds.insert(opaqueId).inserted else {
             return false
         }
         self.shown[opaqueId] = nil
-        if opaqueId != NewsFeedAd.debugFixtureOpaqueId {
-            self.context.remove(opaqueId: opaqueId)
-        }
         return true
     }
 
@@ -84,10 +38,8 @@ final class NewsFeedAdsModel {
     /// The ad after each post for one pass of a list's rows (`posts`: the post rows' identities, in order).
     /// `debugFixture`: with `TG_NEWS_DEBUG_ADS=1` and no ad from the server, the fixture's ad, after the second post.
     func ads(posts: [AnyHashable], debugFixture: () -> NewsFeedAd?) -> [AnyHashable: NewsFeedAd] {
-        var answer = self.answer.filter { ad in
-            return ad.attribute.map { !self.removedAdIds.contains($0.opaqueId) } ?? false
-        }
-        var slots = self.slots
+        var answer: [NewsFeedAd] = []
+        var slots = NewsAdSlots(firstAfterPosts: nil, postsBetween: nil)
         #if DEBUG
         if newsDebugAds, answer.isEmpty, !self.removedAdIds.contains(NewsFeedAd.debugFixtureOpaqueId), let ad = debugFixture() {
             answer = [ad]

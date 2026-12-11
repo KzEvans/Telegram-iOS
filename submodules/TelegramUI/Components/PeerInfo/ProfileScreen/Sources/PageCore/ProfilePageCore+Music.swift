@@ -216,41 +216,6 @@ extension ProfilePageCore {
         return ProfileMusicIslandView.Content(title: title ?? strings.MediaPlayer_UnknownTrack, artist: artist)
     }
 
-    /// The balance pill (a wallet's): the page's, beside the music island in its row and on its glass, tinted by the header's colour
-    /// at its height on a coloured profile. It rides the page as the island does, not the status (the user,
-    /// 2026-11-16: they are independent).
-    func updateBalancePill(frame: CGRect?, balance: (content: ProfileHeaderPillView.Content, accessibilityLabel: String)?, gradient: ProfileGradient?, isDark: Bool, transition: ComponentTransition) {
-        guard let frame, let balance else {
-            if let view = self.balancePillView {
-                self.balancePillView = nil
-                view.removeFromSuperview()
-            }
-            return
-        }
-        let view: ProfileHeaderPillView
-        var pillTransition = transition
-        if let current = self.balancePillView {
-            view = current
-        } else {
-            view = ProfileHeaderPillView(frame: frame)
-            view.action = { [weak self, weak view] in
-                guard let self, let view else {
-                    return
-                }
-                self.controller?.pageCoreRoute(.openWallet, source: .row("balance", view))
-            }
-            if let island = self.musicIslandView, island.superview === self.pageContentView {
-                self.pageContentView.insertSubview(view, aboveSubview: island)
-            } else {
-                self.insertIntoPageContent(view)
-            }
-            self.balancePillView = view
-            pillTransition = .immediate
-        }
-        let tint = gradient.map { UIColor($0.color(atY: frame.midY)).withAlphaComponent(0.55) }
-        view.update(content: balance.content, style: ProfileHeaderPillView.balanceStyle, background: .glass(tint: tint, isDark: isDark), accessibilityLabel: balance.accessibilityLabel, transition: pillTransition)
-        pillTransition.setFrame(view: view, frame: frame)
-    }
 
     /// The music island (slice 8b, F §2.7): its glass tinted by the header's colour at its height on a coloured
     /// profile, the buttons' ink, the progress's light (`Music.swift:525-536`).

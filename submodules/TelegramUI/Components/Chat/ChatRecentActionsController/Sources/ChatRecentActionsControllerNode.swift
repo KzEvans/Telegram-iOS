@@ -20,7 +20,6 @@ import LanguageLinkPreviewUI
 import PeerInfoUI
 import InviteLinksUI
 import UndoUI
-import TelegramCallsUI
 import WallpaperBackgroundNode
 import BotPaymentsUI
 import ContextUI
@@ -1631,53 +1630,11 @@ final class ChatRecentActionsControllerNode: ViewControllerTracingNode {
                                 strongSelf.presentController(joinLinkPreviewController, .window(.root), nil)
                             }
                         }
-                    case let .joinCall(link):
-                        let context = strongSelf.context
-                        let navigationController = strongSelf.getNavigationController()
-                    
-                        let progressSignal = Signal<Never, NoError> { subscriber in
-                            progress?.set(.single(true))
-                            return ActionDisposable {
-                                Queue.mainQueue().async() {
-                                    progress?.set(.single(false))
-                                }
-                            }
-                        }
-                        |> runOn(Queue.mainQueue())
-                        |> delay(0.1, queue: Queue.mainQueue())
-                        let progressDisposable = progressSignal.startStrict()
-                        
-                        var signal = context.engine.peers.joinCallLinkInformation(link)
-                        signal = signal
-                        |> afterDisposed {
-                            Queue.mainQueue().async {
-                                progressDisposable.dispose()
-                            }
-                        }
-                                                    
-                        let _ = (signal
-                        |> deliverOnMainQueue).startStandalone(next: { [weak navigationController] resolvedCallLink in
-                            let _ = (context.engine.calls.getGroupCallPersistentSettings(callId: resolvedCallLink.id)
-                            |> deliverOnMainQueue).startStandalone(next: { value in
-                                let value: PresentationGroupCallPersistentSettings = value?.get(PresentationGroupCallPersistentSettings.self) ?? PresentationGroupCallPersistentSettings.default
-                                
-                                navigationController?.pushViewController(context.sharedContext.makeJoinSubjectScreen(context: context, mode: JoinSubjectScreenMode.groupCall(JoinSubjectScreenMode.GroupCall(
-                                    id: resolvedCallLink.id,
-                                    accessHash: resolvedCallLink.accessHash,
-                                    slug: link,
-                                    inviter: resolvedCallLink.inviter,
-                                    members: resolvedCallLink.members,
-                                    totalMemberCount: resolvedCallLink.totalMemberCount,
-                                    info: resolvedCallLink,
-                                    enableMicrophoneByDefault: value.isMicrophoneEnabledByDefault
-                                ))))
-                            })
-                        })
                     case let .localization(identifier):
                         presentLanguageLinkPreview(context: strongSelf.context, identifier: identifier, present: { [weak self] controller in
                             self?.presentController(controller, .window(.root), nil)
                         })
-                    case .proxy, .confirmationCode, .cancelAccountReset, .share, .sendGrams:
+                    case .proxy, .confirmationCode, .cancelAccountReset, .share, .sendGrams, .joinCall, .joinVoiceChat, .premiumMultiGift, .collectible, .giftCollection, .auction, .sendGift:
                         strongSelf.context.sharedContext.openResolvedUrl(result, context: strongSelf.context, urlContext: .generic, navigationController: strongSelf.getNavigationController(), forceExternal: false, forceUpdate: false, openPeer: { peer, _ in
                             if let strongSelf = self {
                                 strongSelf.openPeer(peer: peer)
@@ -1692,7 +1649,7 @@ final class ChatRecentActionsControllerNode: ViewControllerTracingNode {
                             self?.presentController(c, .window(.root), a)
                         }, dismissInput: {
                             self?.view.endEditing(true)
-                        }, contentContext: nil, progress: nil, completion: nil)
+                        }, contentContext: nil, progress: progress, completion: nil)
                     case .wallpaper:
                         break
                     case .theme:
@@ -1701,9 +1658,6 @@ final class ChatRecentActionsControllerNode: ViewControllerTracingNode {
                         break
                     case .starsTopup:
                         break
-                    case let .joinVoiceChat(peerId, invite):
-                        strongSelf.presentController(VoiceChatJoinScreen(context: strongSelf.context, peerId: peerId, invite: invite, join: { call in
-                        }), .window(.root), nil)
                     case .importStickers:
                         break
                     case .startAttach:
@@ -1711,10 +1665,6 @@ final class ChatRecentActionsControllerNode: ViewControllerTracingNode {
                     case .boost:
                         break
                     case .premiumGiftCode:
-                        break
-                    case .premiumMultiGift:
-                        break
-                    case .collectible:
                         break
                     case .messageLink:
                         break
@@ -1725,12 +1675,6 @@ final class ChatRecentActionsControllerNode: ViewControllerTracingNode {
                     case .shareStory:
                         break
                     case .storyFolder:
-                        break
-                    case .giftCollection:
-                        break
-                    case .auction:
-                        break
-                    case .sendGift:
                         break
                     case .chats, .contacts, .compose, .postStory, .settings, .unknownDeepLink, .oauth, .createBot, .botInvite, .textStyle, .webProxy:
                         break

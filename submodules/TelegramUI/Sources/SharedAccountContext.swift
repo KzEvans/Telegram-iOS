@@ -1,6 +1,5 @@
 import Foundation
 import UIKit
-import UserNotifications
 import AsyncDisplayKit
 import TelegramCore
 import SwiftSignalKit
@@ -8,7 +7,6 @@ import WebProxyTransport
 import Display
 import ComponentFlow
 import TelegramPresentationData
-import TelegramCallsUI
 import TelegramAudio
 import TelegramUIPreferences
 import TelegramStringFormatting
@@ -88,21 +86,7 @@ import StarsTransferScreen
 import StarsTransactionScreen
 import StarsWithdrawalScreen
 import MiniAppListScreen
-import GiftOptionsScreen
-import GiftViewScreen
 import StarsIntroScreen
-import WalletScreen
-import WalletReceiveScreen
-import WalletImportScreen
-import WalletSettingsScreen
-import WalletAppsScreen
-import WalletWordsScreen
-import WalletInfoScreen
-import WalletConnectScreen
-import WalletContext
-import WalletTransactionScreen
-import WalletCollectibleScreen
-import WalletPeerSelectionScreen
 import ContentReportScreen
 import AffiliateProgramSetupScreen
 import GalleryUI
@@ -112,7 +96,6 @@ import AccountFreezeInfoScreen
 import JoinSubjectScreen
 import OldChannelsController
 import InviteLinksUI
-import GiftStoreScreen
 import SendInviteLinkScreen
 import CommunitiesScreen
 import CommunityAddScreen
@@ -126,10 +109,8 @@ import GlassBackgroundComponent
 import AttachmentFileController
 import NewContactScreen
 import PasskeysScreen
-import GiftDemoScreen
 import ChatTextLinkEditUI
 import CocoonInfoScreen
-import GiftCraftScreen
 import ChatParticipantRightsScreen
 import PeerCopyProtectionInfoScreen
 import ChatRankInfoScreen
@@ -203,7 +184,6 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     private let navigateToChatImpl: (AccountRecordId, EnginePeer.Id, EngineMessage.Id?, Bool) -> Void
     
     private let apsNotificationToken: Signal<Data?, NoError>
-    private let voipNotificationToken: Signal<Data?, NoError>
     
     public let firebaseSecretStream: Signal<[String: String], NoError>
     
@@ -247,53 +227,19 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     public let mediaManager: MediaManager
     public let contactDataManager: DeviceContactDataManager?
     public let locationManager: DeviceLocationManager?
-    public var callManager: PresentationCallManager?
+    public var callManager: PresentationCallManager? { nil }
     let hasInAppPurchases: Bool
     let testingEnvironment: Bool
-
-    private var callStateDisposable: Disposable?
 
     /// The profile opens in flight (`pushPeerInfoController`): only the latest one pushes, app-wide.
     private var profileOpenGate = ProfileLatestOnlyGate()
     private var profileOpenTask: Task<Void, Never>?
     
-    private(set) var currentCallStatusBarNode: CallStatusBarNodeImpl?
-    
-    private var callDisposable: Disposable?
-    private var groupCallDisposable: Disposable?
-    
-    private var callController: CallController?
-    
-    private var currentCall: PresentationCurrentCall?
-    
     public let hasOngoingCall = ValuePromise<Bool>(false)
-    private var awaitingCallConnectionDisposable: Disposable?
-    private var callPeerDisposable: Disposable?
-    private var callIsConferenceDisposable: Disposable?
-    
-    private var callUnlockVideoNotificationState: CallUnlockVideoNotificationState?
-    private var callUnlockVideoNotificationInternalId: CallSessionInternalId?
-    private var callUnlockVideoNotificationDisposable: Disposable?
-    private var callUnlockVideoNotificationTimer: SwiftSignalKit.Timer?
-    
-    private var groupCallController: VoiceChatController?
-    public var currentGroupCallController: ViewController? {
-        return self.groupCallController
-    }
-    private var hasGroupCallOnScreenValue: Bool = false
-    private let hasGroupCallOnScreenPromise = Promise<Bool>(false)
-    public var hasGroupCallOnScreen: Signal<Bool, NoError> {
-        return self.hasGroupCallOnScreenPromise.get()
-    }
-    
-    private var streamController: MediaStreamComponentController?
-    
-    private var immediateHasOngoingCallValue = Atomic<Bool>(value: false)
-    public var immediateHasOngoingCall: Bool {
-        return self.immediateHasOngoingCallValue.with { $0 }
-    }
-    private var hasOngoingCallDisposable: Disposable?
-    
+    public var immediateHasOngoingCall: Bool { false }
+    public var currentGroupCallController: ViewController? { nil }
+    public var hasGroupCallOnScreen: Signal<Bool, NoError> { .single(false) }
+
     public let enablePreloads = Promise<Bool>()
     public let hasPreloadBlockingContent = Promise<Bool>(false)
     public let deviceContactPhoneNumbers = Promise<Set<String>>(Set())
@@ -375,7 +321,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     private let energyUsageAutomaticDisposable = MetaDisposable()
     private var webProxyCarrierHost: WebProxyCarrierWindowHost?
     
-    init(mainWindow: Window1?, sharedContainerPath: String, basePath: String, encryptionParameters: EngineValueBoxEncryptionParameters, accountManager: AccountManager<TelegramAccountManagerTypes>, appLockContext: AppLockContext, notificationController: NotificationContainerController?, applicationBindings: TelegramApplicationBindings, initialPresentationDataAndSettings: InitialPresentationDataAndSettings, networkArguments: NetworkInitializationArguments, hasInAppPurchases: Bool, rootPath: String, legacyBasePath: String?, apsNotificationToken: Signal<Data?, NoError>, voipNotificationToken: Signal<Data?, NoError>, firebaseSecretStream: Signal<[String: String], NoError>, setNotificationCall: @escaping (PresentationCall?) -> Void, navigateToChat: @escaping (AccountRecordId, EnginePeer.Id, EngineMessage.Id?, Bool) -> Void, displayUpgradeProgress: @escaping (Float?) -> Void = { _ in }, appDelegate: AppDelegate?, testingEnvironment: Bool = false) {
+    init(mainWindow: Window1?, sharedContainerPath: String, basePath: String, encryptionParameters: EngineValueBoxEncryptionParameters, accountManager: AccountManager<TelegramAccountManagerTypes>, appLockContext: AppLockContext, notificationController: NotificationContainerController?, applicationBindings: TelegramApplicationBindings, initialPresentationDataAndSettings: InitialPresentationDataAndSettings, networkArguments: NetworkInitializationArguments, hasInAppPurchases: Bool, rootPath: String, legacyBasePath: String?, apsNotificationToken: Signal<Data?, NoError>, firebaseSecretStream: Signal<[String: String], NoError>, navigateToChat: @escaping (AccountRecordId, EnginePeer.Id, EngineMessage.Id?, Bool) -> Void, displayUpgradeProgress: @escaping (Float?) -> Void = { _ in }, appDelegate: AppDelegate?, testingEnvironment: Bool = false) {
         assert(Queue.mainQueue().isCurrent())
 
         precondition(!testHasInstance)
@@ -400,7 +346,6 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         }
         
         self.apsNotificationToken = apsNotificationToken
-        self.voipNotificationToken = voipNotificationToken
         
         self.firebaseSecretStream = firebaseSecretStream
         
@@ -1006,233 +951,10 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             let webProxyCarrierHost = WebProxyCarrierWindowHost(containerView: mainWindow.hostView.containerView)
             self.webProxyCarrierHost = webProxyCarrierHost
             WebProxyTransport.shared.setViewHost(webProxyCarrierHost)
-
-            let callManager = PresentationCallManagerImpl(accountManager: self.accountManager, getDeviceAccessData: { [self] in
-                return (self.currentPresentationData.with { $0 }, { [weak self] c, a in
-                    self?.presentGlobalController(c, a)
-                }, {
-                    applicationBindings.openSettings()
-                })
-            }, isMediaPlaying: { [weak self] in
-                guard let strongSelf = self else {
-                    return false
-                }
-                var result = false
-                let _ = (strongSelf.mediaManager.globalMediaPlayerState
-                |> take(1)
-                |> deliverOnMainQueue).start(next: { state in
-                    if let (_, playbackState, _) = state, case let .state(value) = playbackState, case .playing = value.status.status {
-                        result = true
-                    }
-                })
-                return result
-            }, resumeMediaPlayback: { [weak self] in
-                guard let strongSelf = self else {
-                    return
-                }
-                strongSelf.mediaManager.playlistControl(.playback(.play), type: nil)
-            }, audioSession: self.mediaManager.audioSession, activeAccounts: self.activeAccountContexts |> map { _, accounts, _ in
-                return Array(accounts.map({ $0.1 }))
-            })
-            self.callManager = callManager
-            
-            self.callDisposable = (callManager.currentCallSignal
-            |> deliverOnMainQueue).start(next: { [weak self] call in
-                guard let self else {
-                    return
-                }
-                
-                if let call {
-                    self.updateCurrentCall(call: .call(call))
-                } else if let current = self.currentCall, case .call = current {
-                    self.updateCurrentCall(call: nil)
-                }
-                
-                /*if call !== self.call {
-                    let previousCall = self.call
-                    self.call = call
-                    
-                    self.callController?.dismiss()
-                    self.callController = nil
-                    self.hasOngoingCall.set(false)
-                    self.callState.set(.single(nil))
-                    
-                    if let previousCall, let groupCallController = self.groupCallController {
-                        var matches = false
-                        switch groupCallController.call {
-                        case let .conferenceSource(conferenceSource):
-                            if conferenceSource === previousCall {
-                                matches = true
-                            }
-                        case let .group(groupCall):
-                            if (groupCall as? PresentationGroupCallImpl)?.upgradedConferenceCall === previousCall {
-                                matches = true
-                            }
-                        }
-                        
-                        if matches {
-                            self.groupCallController = nil
-                            groupCallController.dismiss(closing: true, manual: false)
-                        }
-                    }
-                    
-                    self.notificationController?.setBlocking(nil)
-                    
-                    self.callPeerDisposable?.dispose()
-                    self.callPeerDisposable = nil
-                    self.callIsConferenceDisposable?.dispose()
-                    self.callIsConferenceDisposable = nil
-                    
-                    if let call {
-                        self.hasOngoingCall.set(true)
-                        setNotificationCall(call)
-                        
-                        self.callIsConferenceDisposable = (call.conferenceState
-                        |> filter { $0 != nil }
-                        |> take(1)
-                        |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
-                            guard let self else {
-                                return
-                            }
-                            guard let call = self.call else {
-                                return
-                            }
-                            guard let callController = self.callController, callController.call === call else {
-                                if self.callController == nil, call.conferenceStateValue != nil {
-                                    self.presentControllerWithCurrentCall()
-                                    self.notificationController?.setBlocking(nil)
-                                }
-                                return
-                            }
-                            if call.conferenceStateValue != nil {
-                                self.presentControllerWithCurrentCall()
-                            }
-                        })
-                        
-                        if call.isOutgoing {
-                            self.presentControllerWithCurrentCall()
-                        } else {
-                            if !call.isIntegratedWithCallKit {
-                                self.callPeerDisposable?.dispose()
-                                self.callPeerDisposable = (call.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: call.peerId))
-                                |> deliverOnMainQueue).startStrict(next: { [weak self, weak call] peer in
-                                    guard let self, let call, let peer else {
-                                        return
-                                    }
-                                    if self.call !== call {
-                                        return
-                                    }
-                                    
-                                    let presentationData = self.currentPresentationData.with { $0 }
-                                    self.notificationController?.setBlocking(ChatCallNotificationItem(context: call.context, strings: presentationData.strings, nameDisplayOrder: presentationData.nameDisplayOrder, peer: peer, isVideo: call.isVideo, action: { [weak call] answerAction in
-                                        guard let call else {
-                                            return
-                                        }
-                                        if answerAction {
-                                            call.answer()
-                                        } else {
-                                            call.rejectBusy()
-                                        }
-                                    }))
-                                })
-                            }
-                            
-                            self.awaitingCallConnectionDisposable = (call.state
-                            |> filter { state in
-                                switch state.state {
-                                case .ringing:
-                                    return false
-                                case .terminating, .terminated:
-                                    return false
-                                default:
-                                    return true
-                                }
-                            }
-                            |> take(1)
-                            |> deliverOnMainQueue).start(next: { [weak self] _ in
-                                guard let self else {
-                                    return
-                                }
-                                self.notificationController?.setBlocking(nil)
-                                self.presentControllerWithCurrentCall()
-                                
-                                self.callPeerDisposable?.dispose()
-                                self.callPeerDisposable = nil
-                            })
-                        }
-                    } else {
-                        self.callState.set(.single(nil))
-                        self.hasOngoingCall.set(false)
-                        self.awaitingCallConnectionDisposable?.dispose()
-                        self.awaitingCallConnectionDisposable = nil
-                        setNotificationCall(nil)
-                    }
-                }*/
-            })
-            
-            self.groupCallDisposable = (callManager.currentGroupCallSignal
-            |> deliverOnMainQueue).start(next: { [weak self] call in
-                guard let self else {
-                    return
-                }
-                
-                if let call {
-                    self.updateCurrentCall(call: .group(call))
-                } else if let current = self.currentCall, case .group = current {
-                    self.updateCurrentCall(call: nil)
-                }
-            })
-            
-            mainWindow.inCallNavigate = { [weak self] in
-                guard let self else {
-                    return
-                }
-                if let callController = self.callController {
-                    mainWindow.hostView.containerView.endEditing(true)
-                    if callController.view.superview == nil {
-                        if useFlatModalCallsPresentation(context: callController.call.context) {
-                            (mainWindow.viewController as? NavigationController)?.pushViewController(callController)
-                        } else {
-                            mainWindow.present(callController, on: .calls)
-                        }
-                    } else {
-                        callController.expandFromPipIfPossible()
-                    }
-                } else if let groupCallController = self.groupCallController {
-                    mainWindow.hostView.containerView.endEditing(true)
-                    if groupCallController.view.superview == nil {
-                        (mainWindow.viewController as? NavigationController)?.pushViewController(groupCallController)
-                    }
-                } else if let streamController = self.streamController {
-                    mainWindow.hostView.containerView.endEditing(true)
-                    if streamController.view.superview == nil {
-                        (mainWindow.viewController as? NavigationController)?.pushViewController(streamController)
-                    }
-                }
-            }
-        } else {
-            self.callManager = nil
         }
-        
-        let immediateHasOngoingCallValue = self.immediateHasOngoingCallValue
-        self.hasOngoingCallDisposable = self.hasOngoingCall.get().start(next: { value in
-            let _ = immediateHasOngoingCallValue.swap(value)
-        })
-        
-        self.enablePreloads.set(combineLatest(
-            self.hasOngoingCall.get(),
-            self.hasPreloadBlockingContent.get()
-        )
-        |> map { hasOngoingCall, hasPreloadBlockingContent -> Bool in
-            if hasOngoingCall {
-                return false
-            }
-            if hasPreloadBlockingContent {
-                return false
-            }
-            return true
-        })
-        
+
+        self.enablePreloads.set(self.hasPreloadBlockingContent.get() |> map { !$0 })
+
         let _ = managedCleanupAccounts(networkArguments: networkArguments, accountManager: self.accountManager, rootPath: rootPath, auxiliaryMethods: makeTelegramAccountAuxiliaryMethods(uploadInBackground: appDelegate?.uploadInBackround), encryptionParameters: encryptionParameters).start()
         
         self.updateNotificationTokensRegistration()
@@ -1263,10 +985,6 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             })
         }
         
-        if applicationBindings.isMainApp {
-            self.removeStaleCallUnlockVideoNotifications()
-        }
-        
         /*if #available(iOS 13.0, *) {
             let userInterfaceStyle: UIUserInterfaceStyle
             if self.currentPresentationData.with({ $0 }).theme.overallDarkAppearance {
@@ -1291,11 +1009,6 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         self.mediaDisplaySettingsDisposable?.dispose()
         self.chatSettingsDisposable?.dispose()
         self.stickerSettingsDisposable?.dispose()
-        self.callDisposable?.dispose()
-        self.groupCallDisposable?.dispose()
-        self.callStateDisposable?.dispose()
-        self.awaitingCallConnectionDisposable?.dispose()
-        self.callPeerDisposable?.dispose()
     }
     
     private var didPerformAccountSettingsImport = false
@@ -1355,589 +1068,6 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         }
     }
     
-    private func updateCurrentCall(call: PresentationCurrentCall?) {
-        if self.currentCall == call {
-            return
-        }
-        
-        if let currentCall = self.currentCall {
-            if case .call = currentCall {
-                self.callPeerDisposable?.dispose()
-                self.callPeerDisposable = nil
-                
-                self.awaitingCallConnectionDisposable?.dispose()
-                self.awaitingCallConnectionDisposable = nil
-                
-                self.notificationController?.setBlocking(nil)
-            }
-        }
-        
-        self.currentCall = call
-        
-        if case let .call(call) = call {
-            self.updateCallUnlockVideoNotification(call: call)
-        } else {
-            self.updateCallUnlockVideoNotification(call: nil)
-        }
-        
-        let beginDisplayingCallStatusBar = Promise<Void>()
-        
-        var shouldResetGroupCallOnScreen = true
-        
-        var transitioningToConferenceCallController: CallController?
-        if let call, case let .group(groupCall) = call, case let .conferenceSource(conferenceSource) = groupCall, let callController = self.callController, callController.call === conferenceSource {
-            transitioningToConferenceCallController = callController
-            if callController.navigationPresentation != .flatModal {
-                callController.dismissWithoutAnimation()
-            }
-            self.callController = nil
-            shouldResetGroupCallOnScreen = false
-        }
-        
-        if let callController = self.callController {
-            self.callController = nil
-            callController.dismiss()
-        }
-        if let groupCallController = self.groupCallController {
-            if case let .group(groupCall) = call, case let .group(groupCall) = groupCall, let conferenceSourceId = groupCall.conferenceSource {
-                if case let .conferenceSource(conferenceSource) = groupCallController.call, conferenceSource.internalId == conferenceSourceId {
-                    groupCallController.updateCall(call: .group(groupCall))
-                    
-                    self.updateInCallStatusBarData(hasGroupCallOnScreen: self.hasGroupCallOnScreenValue)
-                    
-                    return
-                }
-            }
-            
-            self.groupCallController = nil
-            groupCallController.dismiss()
-        }
-        if let streamController = self.streamController {
-            self.streamController = nil
-            streamController.dismiss()
-        }
-        
-        if shouldResetGroupCallOnScreen {
-            self.hasGroupCallOnScreenPromise.set(.single(false))
-        }
-        
-        self.callStateDisposable?.dispose()
-        self.callStateDisposable = nil
-        
-        if case let .call(call) = call {
-            let callController = CallController(sharedContext: self, account: call.context.account, call: call, easyDebugAccess: !GlobalExperimentalSettings.isAppStoreBuild)
-            self.callController = callController
-            let thisCallIsOnScreenPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
-            callController.restoreUIForPictureInPicture = { [weak self, weak callController] completion in
-                guard let self, let callController else {
-                    completion(false)
-                    return
-                }
-                if callController.window == nil {
-                    if useFlatModalCallsPresentation(context: callController.call.context) {
-                        (self.mainWindow?.viewController as? NavigationController)?.pushViewController(callController)
-                    } else {
-                        self.mainWindow?.present(callController, on: .calls)
-                    }
-                }
-                completion(true)
-            }
-            callController.onViewDidAppear = {
-                thisCallIsOnScreenPromise.set(true)
-            }
-            callController.onViewDidDisappear = {
-                thisCallIsOnScreenPromise.set(false)
-            }
-            
-            if call.isOutgoing {
-                self.mainWindow?.hostView.containerView.endEditing(true)
-                
-                thisCallIsOnScreenPromise.set(true)
-                self.hasGroupCallOnScreenPromise.set(thisCallIsOnScreenPromise.get())
-                
-                if useFlatModalCallsPresentation(context: callController.call.context) {
-                    (self.mainWindow?.viewController as? NavigationController)?.pushViewController(callController)
-                } else {
-                    self.mainWindow?.present(callController, on: .calls)
-                }
-            } else {
-                self.hasGroupCallOnScreenPromise.set(thisCallIsOnScreenPromise.get())
-                
-                if !call.isIntegratedWithCallKit {
-                    self.callPeerDisposable = (call.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: call.peerId))
-                    |> deliverOnMainQueue).startStrict(next: { [weak self, weak call] peer in
-                        guard let self, let call, let peer else {
-                            return
-                        }
-                        if self.currentCall != .call(call) {
-                            return
-                        }
-                        
-                        let presentationData = self.currentPresentationData.with({ $0 })
-                        self.notificationController?.setBlocking(ChatCallNotificationItem(
-                            context: call.context,
-                            strings: presentationData.strings,
-                            nameDisplayOrder: presentationData.nameDisplayOrder,
-                            peer: peer,
-                            isVideo: call.isVideo,
-                            action: { [weak call] answerAction in
-                                guard let call else {
-                                    return
-                                }
-                                if answerAction {
-                                    self.notificationController?.setBlocking(nil)
-                                    call.answer()
-                                } else {
-                                    self.notificationController?.setBlocking(nil)
-                                    call.rejectBusy()
-                                }
-                            }
-                        ))
-                    })
-                }
-                
-                self.awaitingCallConnectionDisposable = (call.state
-                |> filter { state in
-                    switch state.state {
-                    case .ringing:
-                        return false
-                    case .terminating, .terminated:
-                        return false
-                    default:
-                        return true
-                    }
-                }
-                |> take(1)
-                |> deliverOnMainQueue).start(next: { [weak self, weak callController] _ in
-                    guard let self, let callController, self.callController === callController else {
-                        return
-                    }
-                    self.notificationController?.setBlocking(nil)
-                    
-                    self.callPeerDisposable?.dispose()
-                    self.callPeerDisposable = nil
-                    
-                    thisCallIsOnScreenPromise.set(true)
-                    if useFlatModalCallsPresentation(context: callController.call.context) {
-                        (self.mainWindow?.viewController as? NavigationController)?.pushViewController(callController)
-                    } else {
-                        self.mainWindow?.present(callController, on: .calls)
-                    }
-                })
-            }
-            
-            beginDisplayingCallStatusBar.set(call.state
-            |> filter { state in
-                switch state.state {
-                case .ringing:
-                    return false
-                case .terminating, .terminated:
-                    return false
-                default:
-                    return true
-                }
-            }
-            |> take(1)
-            |> map { _ -> Void in
-                return Void()
-            })
-        }
-        
-        var groupCallIsStream = false
-        if case let .group(groupCall) = call, case let .group(value) = groupCall {
-            groupCallIsStream = value.isStream
-        }
-        
-        if case let .group(groupCall) = call, !groupCallIsStream {
-            let _ = (makeVoiceChatControllerInitialData(sharedContext: self, accountContext: groupCall.accountContext, call: groupCall)
-            |> deliverOnMainQueue).start(next: { [weak self, weak transitioningToConferenceCallController] initialData in
-                guard let self else {
-                    return
-                }
-                guard let navigationController = self.mainWindow?.viewController as? NavigationController else {
-                    return
-                }
-                
-                let thisCallIsOnScreenPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
-                
-                let groupCallController = makeVoiceChatController(sharedContext: self, accountContext: groupCall.accountContext, call: groupCall, initialData: initialData, sourceCallController: transitioningToConferenceCallController)
-                groupCallController.onViewDidAppear = {
-                    thisCallIsOnScreenPromise.set(true)
-                }
-                groupCallController.onViewDidDisappear = {
-                    thisCallIsOnScreenPromise.set(false)
-                }
-                groupCallController.navigationPresentation = .flatModal
-                groupCallController.parentNavigationController = navigationController
-                self.groupCallController = groupCallController
-                
-                self.mainWindow?.hostView.containerView.endEditing(true)
-                
-                thisCallIsOnScreenPromise.set(true)
-                self.hasGroupCallOnScreenPromise.set(thisCallIsOnScreenPromise.get())
-                beginDisplayingCallStatusBar.set(.single(Void()))
-                
-                if let transitioningToConferenceCallController {
-                    transitioningToConferenceCallController.onViewDidAppear = nil
-                    transitioningToConferenceCallController.onViewDidDisappear = nil
-                }
-                
-                if let transitioningToConferenceCallController {
-                    var viewControllers = navigationController.viewControllers
-                    if let index = viewControllers.firstIndex(where: { $0 === transitioningToConferenceCallController }) {
-                        viewControllers.insert(groupCallController, at: index)
-                        navigationController.setViewControllers(viewControllers, animated: false)
-                        #if DEBUG
-                        assert(viewControllers[index + 1] === transitioningToConferenceCallController)
-                        #endif
-                        viewControllers.removeAll(where: { $0 === transitioningToConferenceCallController })
-                        navigationController.setViewControllers(viewControllers, animated: false)
-                    } else {
-                        navigationController.pushViewController(groupCallController)
-                    }
-                } else {
-                    navigationController.pushViewController(groupCallController)
-                }
-            })
-        }
-        
-        if case let .group(groupCall) = call, case let .group(group) = groupCall, groupCallIsStream {
-            if let navigationController = self.mainWindow?.viewController as? NavigationController {
-                let streamController = MediaStreamComponentController(call: group)
-                streamController.navigationPresentation = .flatModal
-                streamController.parentNavigationController = navigationController
-                
-                let thisCallIsOnScreenPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
-                streamController.onViewDidAppear = {
-                    thisCallIsOnScreenPromise.set(true)
-                }
-                streamController.onViewDidDisappear = {
-                    thisCallIsOnScreenPromise.set(false)
-                }
-                
-                self.streamController = streamController
-                
-                self.mainWindow?.hostView.containerView.endEditing(true)
-                
-                thisCallIsOnScreenPromise.set(true)
-                self.hasGroupCallOnScreenPromise.set(thisCallIsOnScreenPromise.get())
-                beginDisplayingCallStatusBar.set(.single(Void()))
-                
-                navigationController.pushViewController(streamController)
-            }
-        }
-        
-        if self.currentCall != nil {
-            self.callStateDisposable = (combineLatest(queue: .mainQueue(),
-                self.hasGroupCallOnScreenPromise.get(),
-                beginDisplayingCallStatusBar.get()
-            )
-            |> deliverOnMainQueue).startStrict(next: { [weak self] hasGroupCallOnScreen, _ in
-                guard let self else {
-                    return
-                }
-                self.hasGroupCallOnScreenValue = hasGroupCallOnScreen
-                self.updateInCallStatusBarData(hasGroupCallOnScreen: hasGroupCallOnScreen)
-            })
-        } else {
-            self.hasGroupCallOnScreenValue = false
-            self.currentCallStatusBarNode = nil
-            if let navigationController = self.mainWindow?.viewController as? NavigationController {
-                navigationController.setForceInCallStatusBar(nil)
-            }
-        }
-    }
-    
-    private func updateInCallStatusBarData(hasGroupCallOnScreen: Bool) {
-        var statusBarContent: CallStatusBarNodeImpl.Content?
-        if !hasGroupCallOnScreen, let currentCall = self.currentCall {
-            switch currentCall {
-            case let .call(call):
-                statusBarContent = .call(self, call.context.account, call)
-            case let .group(groupCall):
-                switch groupCall {
-                case let .conferenceSource(conferenceSource):
-                    statusBarContent = .call(self, conferenceSource.context.account, conferenceSource)
-                case let .group(groupCall):
-                    statusBarContent = .groupCall(self, groupCall.account, groupCall)
-                }
-            }
-        }
-        
-        var resolvedCallStatusBarNode: CallStatusBarNodeImpl?
-        if let statusBarContent {
-            if let current = self.currentCallStatusBarNode {
-                resolvedCallStatusBarNode = current
-            } else {
-                resolvedCallStatusBarNode = CallStatusBarNodeImpl()
-                self.currentCallStatusBarNode = resolvedCallStatusBarNode
-            }
-            resolvedCallStatusBarNode?.update(content: statusBarContent)
-        } else {
-            self.currentCallStatusBarNode = nil
-        }
-        
-        if let navigationController = self.mainWindow?.viewController as? NavigationController {
-            navigationController.setForceInCallStatusBar(resolvedCallStatusBarNode)
-        }
-    }
-    
-    private func updateCallUnlockVideoNotification(call: PresentationCall?) {
-        self.callUnlockVideoNotificationDisposable?.dispose()
-        self.callUnlockVideoNotificationDisposable = nil
-        self.callUnlockVideoNotificationTimer?.invalidate()
-        self.callUnlockVideoNotificationTimer = nil
-        if let state = self.callUnlockVideoNotificationState, case .shown = state.phase, let internalId = self.callUnlockVideoNotificationInternalId {
-            self.removeCallUnlockVideoNotification(internalId: internalId)
-        }
-        self.callUnlockVideoNotificationState = nil
-        self.callUnlockVideoNotificationInternalId = nil
-        
-        guard let call else {
-            return
-        }
-        let state = CallUnlockVideoNotificationState(isOutgoing: call.isOutgoing, isIntegratedWithCallKit: call.isIntegratedWithCallKit, isVideo: call.isVideo)
-        if case .finished = state.phase {
-            return
-        }
-        self.callUnlockVideoNotificationState = state
-        self.callUnlockVideoNotificationInternalId = call.internalId
-        
-        self.callUnlockVideoNotificationDisposable = (combineLatest(queue: .mainQueue(),
-            call.state,
-            self.applicationBindings.applicationInForeground
-        )).startStrict(next: { [weak self] callState, applicationInForeground in
-            self?.updateCallUnlockVideoNotificationState { state in
-                state.update(callState: callState.state, applicationInForeground: applicationInForeground)
-            }
-        })
-    }
-    
-    private func updateCallUnlockVideoNotificationState(_ f: (inout CallUnlockVideoNotificationState) -> Void) {
-        guard var state = self.callUnlockVideoNotificationState, let internalId = self.callUnlockVideoNotificationInternalId else {
-            return
-        }
-        let previousPhase = state.phase
-        f(&state)
-        self.callUnlockVideoNotificationState = state
-        if state.phase == previousPhase {
-            return
-        }
-        
-        switch state.phase {
-        case .awaitingAnswer:
-            break
-        case .pending:
-            let timer = SwiftSignalKit.Timer(timeout: CallUnlockVideoNotificationState.postDelay, repeat: false, completion: { [weak self] in
-                self?.updateCallUnlockVideoNotificationState { state in
-                    state.postDelayElapsed()
-                }
-            }, queue: Queue.mainQueue())
-            self.callUnlockVideoNotificationTimer = timer
-            timer.start()
-        case .shown:
-            self.callUnlockVideoNotificationTimer = nil
-            self.postCallUnlockVideoNotification(internalId: internalId)
-        case .finished:
-            self.callUnlockVideoNotificationTimer?.invalidate()
-            self.callUnlockVideoNotificationTimer = nil
-            if case .shown = previousPhase {
-                self.removeCallUnlockVideoNotification(internalId: internalId)
-            }
-        }
-    }
-    
-    private func postCallUnlockVideoNotification(internalId: CallSessionInternalId) {
-        let identifier = CallUnlockVideoNotificationState.identifier(internalId: internalId)
-        let strings = self.currentPresentationData.with({ $0 }).strings
-        let text = UIDevice.current.userInterfaceIdiom == .pad ? strings.Call_UnlockToSeeVideoNotificationPad : strings.Call_UnlockToSeeVideoNotification
-        let center = UNUserNotificationCenter.current()
-        center.getNotificationSettings(completionHandler: { [weak self] settings in
-            Queue.mainQueue().async {
-                guard let self, self.callUnlockVideoNotificationInternalId == internalId, let state = self.callUnlockVideoNotificationState, case .shown = state.phase else {
-                    return
-                }
-                switch settings.authorizationStatus {
-                case .authorized, .provisional:
-                    break
-                default:
-                    return
-                }
-                
-                // No sound: the call is already in progress.
-                let content = UNMutableNotificationContent()
-                content.body = text
-                content.userInfo = [CallUnlockVideoNotificationState.userInfoKey: internalId.uuidString]
-                content.categoryIdentifier = CallUnlockVideoNotificationState.categoryIdentifier
-                
-                Logger.shared.log("SharedAccountContext", "adding call unlock video notification \(internalId)")
-                center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil), withCompletionHandler: { error in
-                    if let error {
-                        Logger.shared.log("SharedAccountContext", "error adding call unlock video notification \(internalId), error: \(String(describing: error))")
-                    }
-                })
-            }
-        })
-    }
-    
-    private func removeCallUnlockVideoNotification(internalId: CallSessionInternalId) {
-        let identifier = CallUnlockVideoNotificationState.identifier(internalId: internalId)
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: [identifier])
-        center.removeDeliveredNotifications(withIdentifiers: [identifier])
-    }
-    
-    /// A notification whose call ended while the app was not running (terminated or crashed during the call) stays in
-    /// Notification Center, since nothing that would take it down is alive any more; launching removes it. The current
-    /// call's own is kept, should it already be up.
-    private func removeStaleCallUnlockVideoNotifications() {
-        let center = UNUserNotificationCenter.current()
-        center.getDeliveredNotifications(completionHandler: { [weak self] notifications in
-            let identifiers = notifications.map(\.request).filter({ $0.content.userInfo[CallUnlockVideoNotificationState.userInfoKey] != nil }).map(\.identifier)
-            if identifiers.isEmpty {
-                return
-            }
-            Queue.mainQueue().async {
-                guard let self else {
-                    return
-                }
-                let currentIdentifier = self.callUnlockVideoNotificationInternalId.flatMap(CallUnlockVideoNotificationState.identifier(internalId:))
-                let staleIdentifiers = identifiers.filter({ $0 != currentIdentifier })
-                if !staleIdentifiers.isEmpty {
-                    Logger.shared.log("SharedAccountContext", "removing \(staleIdentifiers.count) stale call unlock video notifications")
-                    center.removeDeliveredNotifications(withIdentifiers: staleIdentifiers)
-                }
-            }
-        })
-    }
-    
-    private func presentControllerWithCurrentCall() {
-        /*guard let call = self.call else {
-            return
-        }
-        
-        if call.conferenceStateValue != nil {
-            if let groupCallController = self.groupCallController {
-                if groupCallController.call == call.conferenceCall.flatMap(VideoChatCall.group) || groupCallController.call == .conferenceSource(call) {
-                    return
-                }
-                groupCallController.dismiss(closing: true, manual: false)
-                self.groupCallController = nil
-            }
-            var transitioniongCallController: CallController?
-            if let callController = self.callController {
-                transitioniongCallController = callController
-                if callController.navigationPresentation != .flatModal {
-                    callController.dismissWithoutAnimation()
-                }
-                self.callController = nil
-            }
-            
-            let groupCall: VideoChatCall
-            if let conferenceCall = call.conferenceCall, case .ready = call.conferenceStateValue {
-                groupCall = .group(conferenceCall)
-            } else {
-                groupCall = .conferenceSource(call)
-            }
-            let _ = (makeVoiceChatControllerInitialData(sharedContext: self, accountContext: call.context, call: groupCall)
-            |> deliverOnMainQueue).start(next: { [weak self, weak transitioniongCallController] initialData in
-                guard let self else {
-                    return
-                }
-                guard let navigationController = self.mainWindow?.viewController as? NavigationController else {
-                    return
-                }
-                guard let call = self.call else {
-                    return
-                }
-                
-                let groupCall: VideoChatCall
-                if let conferenceCall = call.conferenceCall, case .ready = call.conferenceStateValue {
-                    groupCall = .group(conferenceCall)
-                } else {
-                    groupCall = .conferenceSource(call)
-                }
-                
-                let groupCallController = makeVoiceChatController(sharedContext: self, accountContext: call.context, call: groupCall, initialData: initialData, sourceCallController: transitioniongCallController)
-                groupCallController.onViewDidAppear = { [weak self] in
-                    if let self {
-                        self.hasGroupCallOnScreenPromise.set(true)
-                    }
-                }
-                groupCallController.onViewDidDisappear = { [weak self] in
-                    if let self {
-                        self.hasGroupCallOnScreenPromise.set(false)
-                    }
-                }
-                groupCallController.navigationPresentation = .flatModal
-                groupCallController.parentNavigationController = navigationController
-                self.groupCallController = groupCallController
-                
-                transitioniongCallController?.onViewDidAppear = nil
-                transitioniongCallController?.onViewDidDisappear = nil
-                
-                self.hasGroupCallOnScreenPromise.set(true)
-                if let transitioniongCallController, let navigationController = transitioniongCallController.navigationController as? NavigationController {
-                    var viewControllers = navigationController.viewControllers
-                    if let index = viewControllers.firstIndex(where: { $0 === transitioniongCallController }) {
-                        viewControllers.insert(groupCallController, at: index)
-                        navigationController.setViewControllers(viewControllers, animated: false)
-                        viewControllers.remove(at: index + 1)
-                        navigationController.setViewControllers(viewControllers, animated: false)
-                    } else {
-                        navigationController.pushViewController(groupCallController)
-                    }
-                } else {
-                    navigationController.pushViewController(groupCallController)
-                }
-            })
-        } else {
-            if let currentCallController = self.callController {
-                if currentCallController.call === call {
-                    self.navigateToCurrentCall()
-                    return
-                } else {
-                    self.callController = nil
-                    currentCallController.dismiss()
-                }
-            }
-            
-            self.mainWindow?.hostView.containerView.endEditing(true)
-            let callController = CallController(sharedContext: self, account: call.context.account, call: call, easyDebugAccess: !GlobalExperimentalSettings.isAppStoreBuild)
-            self.callController = callController
-            callController.restoreUIForPictureInPicture = { [weak self, weak callController] completion in
-                guard let self, let callController else {
-                    completion(false)
-                    return
-                }
-                if callController.window == nil {
-                    if useFlatModalCallsPresentation(context: callController.call.context) {
-                        (self.mainWindow?.viewController as? NavigationController)?.pushViewController(callController)
-                    } else {
-                        self.mainWindow?.present(callController, on: .calls)
-                    }
-                }
-                completion(true)
-            }
-            callController.onViewDidAppear = { [weak self] in
-                if let self {
-                    self.hasGroupCallOnScreenPromise.set(true)
-                }
-            }
-            callController.onViewDidDisappear = { [weak self] in
-                if let self {
-                    self.hasGroupCallOnScreenPromise.set(false)
-                }
-            }
-            if useFlatModalCallsPresentation(context: callController.call.context) {
-                self.hasGroupCallOnScreenPromise.set(true)
-                (self.mainWindow?.viewController as? NavigationController)?.pushViewController(callController)
-            } else {
-                self.mainWindow?.present(callController, on: .calls)
-            }
-        }*/
-    }
-    
     public func updateNotificationTokensRegistration() {
         let sandbox: Bool
         #if DEBUG
@@ -1971,13 +1101,12 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         |> mapToSignal { settings, activeAccountsAndInfo, apsNotificationToken -> Signal<(Bool, Data?), NoError> in
             let (primary, activeAccounts, _) = activeAccountsAndInfo
             var appliedApsList: [Signal<Bool?, NoError>] = []
-            var appliedVoipList: [Signal<Never, NoError>] = []
             var activeProductionUserIds = activeAccounts.map({ $0.1 }).filter({ !$0.account.testingEnvironment }).map({ $0.account.peerId.id })
             var activeTestingUserIds = activeAccounts.map({ $0.1 }).filter({ $0.account.testingEnvironment }).map({ $0.account.peerId.id })
-            
+
             let allProductionUserIds = activeProductionUserIds
             let allTestingUserIds = activeTestingUserIds
-            
+
             if !settings.allAccounts {
                 if let primary = primary {
                     if !primary.account.testingEnvironment {
@@ -1995,7 +1124,6 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             
             for (_, account, _) in activeAccounts {
                 let appliedAps: Signal<Bool, NoError>
-                let appliedVoip: Signal<Never, NoError>
                 
                 if !activeProductionUserIds.contains(account.account.peerId.id) && !activeTestingUserIds.contains(account.account.peerId.id) {
                     if let apsNotificationToken {
@@ -2006,56 +1134,24 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                     } else {
                         appliedAps = .single(true)
                     }
-                    
-                    appliedVoip = self.voipNotificationToken
-                    |> distinctUntilChanged(isEqual: { $0 == $1 })
-                    |> mapToSignal { token -> Signal<Never, NoError> in
-                        guard let token = token else {
-                            return .complete()
-                        }
-                        return account.engine.accountData.unregisterNotificationToken(token: token, type: .voip, otherAccountUserIds: (account.account.testingEnvironment ? allTestingUserIds : allProductionUserIds).filter({ $0 != account.account.peerId.id }))
-                    }
                 } else {
                     if let apsNotificationToken {
                         appliedAps = account.engine.accountData.registerNotificationToken(token: apsNotificationToken, type: .aps(encrypt: true), sandbox: sandbox, otherAccountUserIds: (account.account.testingEnvironment ? activeTestingUserIds : activeProductionUserIds).filter({ $0 != account.account.peerId.id }), excludeMutedChats: !settings.includeMuted)
                     } else {
                         appliedAps = .single(true)
                     }
-                    appliedVoip = self.voipNotificationToken
-                    |> distinctUntilChanged(isEqual: { $0 == $1 })
-                    |> mapToSignal { token -> Signal<Never, NoError> in
-                        guard let token = token else {
-                            return .complete()
-                        }
-                        return account.engine.accountData.registerNotificationToken(token: token, type: .voip, sandbox: sandbox, otherAccountUserIds: (account.account.testingEnvironment ? activeTestingUserIds : activeProductionUserIds).filter({ $0 != account.account.peerId.id }), excludeMutedChats: !settings.includeMuted)
-                        |> ignoreValues
-                    }
                 }
-                
+
                 appliedApsList.append(Signal<Bool?, NoError>.single(nil) |> then(appliedAps |> map(Optional.init)))
-                appliedVoipList.append(appliedVoip)
             }
             
             let allApsSuccess = combineLatest(appliedApsList)
             |> map { values -> Bool in
                 return !values.contains(false)
             }
-            
-            let allVoipSuccess = combineLatest(appliedVoipList)
-            
-            return combineLatest(
-                allApsSuccess,
-                Signal<Void, NoError>.single(Void())
-                |> then(
-                    allVoipSuccess
-                    |> map { _ -> Void in
-                        return Void()
-                    }
-                )
-            )
-            |> map { allApsSuccess, _ -> (Bool, Data?) in
-                return (allApsSuccess, apsNotificationToken)
-            }
+
+            return allApsSuccess
+            |> map { ($0, apsNotificationToken) }
         }
         |> deliverOnMainQueue).start(next: { [weak self] allApsSuccess, apsToken in
             guard let self, let appDelegate = self.appDelegate else {
@@ -2064,19 +1160,19 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             if !allApsSuccess {
                 if self.invalidatedApsToken != apsToken {
                     self.invalidatedApsToken = apsToken
-                    
+
                     appDelegate.requestNotificationTokenInvalidation()
                 }
             }
         }))
     }
-    
+
     public func beginNewAuth(testingEnvironment: Bool) {
         let _ = self.accountManager.transaction({ transaction -> Void in
             let _ = transaction.createAuth([.environment(AccountEnvironmentAttribute(environment: testingEnvironment ? .test : .production))])
         }).start()
     }
-    
+
     public func switchToAccount(id: AccountRecordId, fromSettingsController settingsController: ViewController? = nil, withChatListController chatListController: ViewController? = nil) {
         if self.activeAccountsValue?.primary?.account.id == id {
             return
@@ -2162,33 +1258,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return openChatMessageImpl(params)
     }
     
-    public func navigateToCurrentCall() {
-        guard let mainWindow = self.mainWindow else {
-            return
-        }
-        if let callController = self.callController {
-            if callController.isNodeLoaded && callController.view.superview == nil {
-                mainWindow.hostView.containerView.endEditing(true)
-                
-                if useFlatModalCallsPresentation(context: callController.call.context) {
-                    (mainWindow.viewController as? NavigationController)?.pushViewController(callController)
-                } else {
-                    mainWindow.present(callController, on: .calls)
-                }
-            }
-        } else if let groupCallController = self.groupCallController {
-            if groupCallController.isNodeLoaded && groupCallController.view.superview == nil {
-                mainWindow.hostView.containerView.endEditing(true)
-                (mainWindow.viewController as? NavigationController)?.pushViewController(groupCallController)
-            }
-        } else if let streamController = self.streamController {
-            if streamController.isNodeLoaded && streamController.view.superview == nil {
-                mainWindow.hostView.containerView.endEditing(true)
-                (mainWindow.viewController as? NavigationController)?.pushViewController(streamController)
-            }
-        }
-    }
-    
+    public func navigateToCurrentCall() {}
+
     public func accountUserInterfaceInUse(_ id: AccountRecordId) -> Signal<Bool, NoError> {
         return Signal { subscriber in
             let context: AccountUserInterfaceInUseContext
@@ -2198,7 +1269,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 context = AccountUserInterfaceInUseContext()
                 self.accountUserInterfaceInUseContexts[id] = context
             }
-            
+
             subscriber.putNext(!context.tokens.isEmpty)
             let index = context.subscribers.add({ value in
                 subscriber.putNext(value)
@@ -2227,7 +1298,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             context = AccountUserInterfaceInUseContext()
             self.accountUserInterfaceInUseContexts[id] = context
         }
-        
+
         let wasEmpty = context.tokens.isEmpty
         let index = context.tokens.add(Void())
         if wasEmpty {
@@ -2356,209 +1427,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return controller
     }
     
-    public func openCreateGroupCallUI(context: AccountContext, peerIds: [EnginePeer.Id], parentController: ViewController) {
-        let _ = (context.engine.data.get(
-            EngineDataList(peerIds.map(TelegramEngine.EngineData.Item.Peer.Peer.init(id:)))
-        )
-        |> deliverOnMainQueue).startStandalone(next: { [weak parentController] peers in
-            guard let parentController else {
-                return
-            }
-            
-            let peers = peers.compactMap({ $0 })
-            
-            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-            let controller = context.sharedContext.makeContactMultiselectionController(ContactMultiselectionControllerParams(
-                context: context,
-                title: presentationData.strings.Calls_NewCall,
-                mode: .groupCreation(isCall: true),
-                options: .single([]),
-                filters: [.excludeSelf],
-                onlyWriteable: true,
-                isGroupInvitation: false,
-                isPeerEnabled: nil,
-                attemptDisabledItemSelection: nil,
-                alwaysEnabled: false,
-                limit: nil,
-                reachedLimit: nil,
-                openProfile: nil,
-                sendMessage: nil,
-                initialSelectedPeers: peers
-            ))
-            controller.navigationPresentation = .modal
-            if let navigationController = parentController.navigationController as? NavigationController {
-                navigationController.pushViewController(controller)
-            } else if let navigationController = context.sharedContext.mainWindow?.viewController as? NavigationController {
-                navigationController.pushViewController(controller)
-            }
+    public func openCreateGroupCallUI(context: AccountContext, peerIds: [EnginePeer.Id], parentController: ViewController) {}
 
-            let _ = (controller.result
-            |> take(1)
-            |> deliverOnMainQueue).startStandalone(next: { [weak controller, weak parentController] result in
-                guard let parentController else {
-                    return
-                }
-                guard case let .result(rawPeerIds, _) = result else {
-                    controller?.dismiss()
-                    return
-                }
-                let peerIds = rawPeerIds.compactMap { id -> EnginePeer.Id? in
-                    if case let .peer(id) = id {
-                        return id
-                    }
-                    return nil
-                }
-                if peerIds.isEmpty {
-                    controller?.dismiss()
-                    return
-                }
-
-                let isVideo = controller?.isCallVideoOptionSelected ?? false
-
-                if peerIds.count == 1 {
-                    controller?.dismiss()
-                    self.performCall(context: context, parentController: parentController, peerId: peerIds[0], isVideo: isVideo, began: {
-                        let _ = (context.sharedContext.hasOngoingCall.get()
-                        |> filter { $0 }
-                        |> timeout(1.0, queue: Queue.mainQueue(), alternate: .single(true))
-                        |> delay(0.5, queue: Queue.mainQueue())
-                        |> take(1)
-                        |> deliverOnMainQueue).startStandalone(next: { _ in
-                            if let controller, let navigationController = controller.navigationController as? NavigationController {
-                                if navigationController.viewControllers.last === controller {
-                                    let _ = navigationController.popViewController(animated: true)
-                                }
-                            }
-                        })
-                    })
-                } else {
-                    self.createGroupCall(context: context, parentController: parentController, peerIds: peerIds, isVideo: isVideo, completion: {
-                        controller?.dismiss()
-                    })
-                }
-            })
-        })
-    }
-    
-    private func performCall(context: AccountContext, parentController: ViewController, peerId: EnginePeer.Id, isVideo: Bool, began: (() -> Void)? = nil) {
-        let _ = (context.account.viewTracker.peerView(peerId)
-        |> take(1)
-        |> deliverOnMainQueue).startStandalone(next: { [weak parentController] view in
-            guard let parentController else {
-                return
-            }
-            guard let peer = peerViewMainPeer(view) else {
-                return
-            }
-                
-            if let cachedUserData = view.cachedData as? CachedUserData, cachedUserData.callsPrivate {
-                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                parentController.push(context.sharedContext.makeSendInviteLinkScreen(context: context, subject: .groupCall(.create), peers: [TelegramForbiddenInvitePeer(
-                    peer: EnginePeer(peer),
-                    canInviteWithPremium: false,
-                    premiumRequiredToContact: false
-                )], theme: presentationData.theme))
-                return
-            }
-            
-            context.requestCall(peerId: peerId, isVideo: isVideo, completion: {
-                began?()
-            })
-        })
-    }
-    
-    private func createGroupCall(context: AccountContext, parentController: ViewController, peerIds: [EnginePeer.Id], isVideo: Bool, completion: (() -> Void)? = nil) {
-        parentController.view.endEditing(true)
-        
-        var cancelImpl: (() -> Void)?
-        var signal = context.engine.calls.createConferenceCall()
-        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        let progressSignal = Signal<Never, NoError> { [weak parentController] subscriber in
-            let controller = OverlayStatusController(theme: presentationData.theme, type: .loading(cancelled: {
-                cancelImpl?()
-            }))
-            parentController?.present(controller, in: .window(.root), with: ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
-            return ActionDisposable { [weak controller] in
-                Queue.mainQueue().async() {
-                    controller?.dismiss()
-                }
-            }
-        }
-        |> runOn(Queue.mainQueue())
-        |> delay(0.3, queue: Queue.mainQueue())
-        let progressDisposable = progressSignal.start()
-        
-        signal = signal
-        |> afterDisposed {
-            Queue.mainQueue().async {
-                progressDisposable.dispose()
-            }
-        }
-        
-        let disposable = (signal
-        |> deliverOnMainQueue).startStandalone(next: { [weak parentController] call in
-            guard let parentController else {
-                return
-            }
-            
-            let openCall: () -> Void = {
-                let _ = context.sharedContext.callManager?.joinConferenceCall(
-                    accountContext: context,
-                    initialCall: EngineGroupCallDescription(
-                        id: call.callInfo.id,
-                        accessHash: call.callInfo.accessHash,
-                        title: call.callInfo.title,
-                        scheduleTimestamp: nil,
-                        subscribedToScheduled: false,
-                        isStream: false
-                    ),
-                    reference: .id(id: call.callInfo.id, accessHash: call.callInfo.accessHash),
-                    beginWithVideo: isVideo,
-                    invitePeerIds: peerIds,
-                    endCurrentIfAny: true,
-                    unmuteByDefault: true
-                )
-                completion?()
-            }
-            
-            if !peerIds.isEmpty {
-                openCall()
-            } else {
-                let controller = InviteLinkInviteController(
-                    context: context,
-                    updatedPresentationData: nil,
-                    mode: .groupCall(InviteLinkInviteController.Mode.GroupCall(callId: call.callInfo.id, accessHash: call.callInfo.accessHash, isRecentlyCreated: true, canRevoke: true)),
-                    initialInvite: .link(link: call.link, title: nil, isPermanent: true, requestApproval: false, isRevoked: false, adminId: context.account.peerId, date: 0, startDate: nil, expireDate: nil, usageLimit: nil, count: nil, requestedCount: nil, pricing: nil),
-                    parentNavigationController: parentController.navigationController as? NavigationController,
-                    completed: { [weak parentController] result in
-                        guard let parentController else {
-                            return
-                        }
-                        if let result {
-                            switch result {
-                            case .linkCopied:
-                                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                                parentController.present(UndoOverlayController(presentationData: presentationData, content: .universal(animation: "anim_linkcopied", scale: 0.08, colors: ["info1.info1.stroke": UIColor.clear, "info2.info2.Fill": UIColor.clear], title: nil, text: presentationData.strings.CallList_ToastCallLinkCopied_Text, customUndoText: presentationData.strings.CallList_ToastCallLinkCopied_Action, timeout: nil), elevatedLayout: false, animateInAsReplacement: false, action: { action in
-                                    if case .undo = action {
-                                        openCall()
-                                    }
-                                    return false
-                                }), in: .window(.root))
-                            case .openCall:
-                                openCall()
-                            }
-                        }
-                    }
-                )
-                parentController.present(controller, in: .window(.root), with: nil)
-            }
-        })
-        
-        cancelImpl = {
-            disposable.dispose()
-        }
-    }
-    
     public func openExternalUrl(context: AccountContext, urlContext: OpenURLContext, url: String, forceExternal: Bool, presentationData: PresentationData, navigationController: NavigationController?, dismissInput: @escaping () -> Void) {
         openExternalUrlImpl(context: context, urlContext: urlContext, url: url, forceExternal: forceExternal, presentationData: presentationData, navigationController: navigationController, dismissInput: dismissInput)
     }
@@ -3738,7 +2608,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         default:
             mappedSubject = .doubleLimits
         }
-        
+
         switch mappedSubject {
         case .stories, .business, .doubleLimits:
             let controller = PremiumLimitsListScreen(context: context, subject: mappedSubject, source: .other, order: [mappedSubject.perk], buttonText: buttonText, isPremium: false, forceDark: forceDark)
@@ -3751,7 +2621,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             return PremiumDemoScreen(context: context, subject: mappedSubject, forceDark: forceDark, action: action)
         }
     }
-    
+
     public func makePremiumLimitController(context: AccountContext, subject: PremiumLimitSubject, count: Int32, forceDark: Bool, cancel: @escaping () -> Void, action: @escaping () -> Bool) -> ViewController {
         let mappedSubject: PremiumLimitScreen.Subject
         switch subject {
@@ -3785,567 +2655,31 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return PremiumLimitScreen(context: context, subject: mappedSubject, count: count, forceDark: forceDark, cancel: cancel, action: action)
     }
     
+    private func unavailableGiftScreen(context: AccountContext) -> ViewController {
+        let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
+        return textAlertController(context: context, title: strings.PeerInfo_PaneGifts, text: strings.Stars_Transaction_Unsupported_Title, actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})])
+    }
+
     public func makeStarsGiftController(context: AccountContext, birthdays: [EnginePeer.Id: TelegramBirthday]?, completion: @escaping (([EnginePeer.Id]) -> Void)) -> ViewController {
-        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-
-        var presentBirthdayPickerImpl: (() -> Void)?
-        let starsMode: ContactSelectionControllerMode = .starsGifting(birthdays: birthdays, hasActions: false, showSelf: false, selfSubtitle: nil)
-    
-        let contactOptions: Signal<[ContactListAdditionalOption], NoError> = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Birthday(id: context.account.peerId))
-        |> map { birthday in
-            if birthday == nil {
-                return [ContactListAdditionalOption(
-                    title: presentationData.strings.Premium_Gift_ContactSelection_AddBirthday,
-                    icon: .generic(UIImage(bundleImageName: "Contact List/AddBirthdayIcon")!),
-                    action: {
-                        presentBirthdayPickerImpl?()
-                    },
-                    clearHighlightAutomatically: true
-                )]
-            } else {
-                return []
-            }
-        }
-        |> deliverOnMainQueue
-        
-        let options = Promise<[StarsGiftOption]>()
-        options.set(context.engine.payments.starsGiftOptions(peerId: nil))
-        let controller = context.sharedContext.makeContactSelectionController(ContactSelectionControllerParams(
-            context: context,
-            mode: starsMode,
-            autoDismiss: false,
-            title: { strings in return strings.Stars_Purchase_GiftStars },
-            options: contactOptions
-        ))
-        let _ = (controller.result
-        |> deliverOnMainQueue).start(next: { result in
-            if let (peers, _, _, _, _, _) = result, let contactPeer = peers.first, case let .peer(peer, _, _) = contactPeer {
-                completion([peer.id])
-            }
-        })
-                              
-        presentBirthdayPickerImpl = { [weak controller] in
-            guard let controller else {
-                return
-            }
-            let _ = context.engine.notices.dismissServerProvidedSuggestion(suggestion: ServerProvidedSuggestion.setupBirthday.id).startStandalone()
-                    
-            let settingsPromise: Promise<AccountPrivacySettings?>
-            if let rootController = context.sharedContext.mainWindow?.viewController as? TelegramRootControllerInterface, let current = rootController.getPrivacySettings() {
-                settingsPromise = current
-            } else {
-                settingsPromise = Promise()
-                settingsPromise.set(.single(nil) |> then(context.engine.privacy.requestAccountPrivacySettings() |> map(Optional.init)))
-            }
-            let birthdayController = BirthdayPickerScreen(context: context, settings: settingsPromise.get(), openSettings: { [controller] in
-                context.sharedContext.makeBirthdayPrivacyController(context: context, settings: settingsPromise, openedFromBirthdayScreen: true, present: { [weak controller] c in
-                    controller?.push(c)
-                })
-            }, completion: { [weak controller] value in
-                let _ = context.engine.accountData.updateBirthday(birthday: value).startStandalone()
-                
-                controller?.present(UndoOverlayController(presentationData: presentationData, content: .actionSucceeded(title: nil, text: presentationData.strings.Birthday_Added, cancel: nil, destructive: false), elevatedLayout: false, action: { _ in
-                    return true
-                }), in: .current)
-            })
-            controller.push(birthdayController)
-        }
-        
-        return controller
+        return self.unavailableGiftScreen(context: context)
     }
-    
+
     public func makePremiumGiftController(context: AccountContext, source: PremiumGiftSource, completion: (([EnginePeer.Id]) -> Signal<Never, TransferStarGiftError>)?, withdraw: ((StarGiftReference, Bool, String?) -> Signal<Never, WithdrawStarGiftError>)?) -> ViewController {
-        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-
-        var presentExportAlertImpl: (() -> Void)?
-        var presentTransferAlertImpl: ((EnginePeer) -> Void)?
-        var presentDepositAlertImpl: (() -> Void)?
-        
-        var presentBirthdayPickerImpl: (() -> Void)?
-        var mode: ContactSelectionControllerMode = .generic
-        var currentBirthdays: [EnginePeer.Id: TelegramBirthday]?
-        
-        if case let .starGiftTransfer(birthdays, _, _, _, _, showSelf, _) = source {
-            mode = .starsGifting(birthdays: birthdays, hasActions: false, showSelf: showSelf, selfSubtitle: presentationData.strings.Premium_Gift_ContactSelection_TransferSelf)
-            currentBirthdays = birthdays
-        } else if case let .starGiftDeposit(birthdays, _) = source {
-            mode = .starsGifting(birthdays: birthdays, hasActions: false, showSelf: false, selfSubtitle: nil)
-            currentBirthdays = birthdays
-        } else if case let .chatList(birthdays) = source {
-            mode = .starsGifting(birthdays: birthdays, hasActions: true, showSelf: true, selfSubtitle: presentationData.strings.Premium_Gift_ContactSelection_BuySelf)
-            currentBirthdays = birthdays
-        } else if case let .settings(birthdays) = source {
-            mode = .starsGifting(birthdays: birthdays, hasActions: true, showSelf: true, selfSubtitle: presentationData.strings.Premium_Gift_ContactSelection_BuySelf)
-            currentBirthdays = birthdays
-        } else {
-            mode = .starsGifting(birthdays: nil, hasActions: true, showSelf: false, selfSubtitle: nil)
-        }
-        
-        var allowChannelsInSearch = false
-        var isChannelGift = false
-        let contactOptions: Signal<[ContactListAdditionalOption], NoError>
-        if case let .starGiftTransfer(_, reference, _, _, canExportDate, _, _) = source {
-            allowChannelsInSearch = true
-            if case let .peer(peerId, _) = reference, peerId.namespace == Namespaces.Peer.CloudChannel {
-                isChannelGift = true
-            }
-            var subtitle: String?
-            if let canExportDate {
-                let currentTime = Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
-                if currentTime > canExportDate {
-                    subtitle = nil
-                } else {
-                    let delta = canExportDate - currentTime
-                    let days: Int32 = Int32(ceil(Float(delta) / 86400.0))
-                    let daysString = presentationData.strings.Gift_Transfer_SendUnlocks_Days(days)
-                    subtitle = presentationData.strings.Gift_Transfer_SendUnlocks(daysString).string
-                }
-                contactOptions = .single([
-                    ContactListAdditionalOption(
-                        title: context.walletContext?.stateValue.walletAddress != nil ? presentationData.strings.Gift_Transfer_MoveToWallet : presentationData.strings.Gift_Transfer_SendViaBlockchain,
-                        subtitle: subtitle,
-                        icon: .generic(context.walletContext?.stateValue.walletAddress != nil ? walletMoveActionIcon("Wallet/MoveToWallet")! : UIImage(bundleImageName: "Item List/Ton")!),
-                        style: .generic,
-                        action: {
-                            presentExportAlertImpl?()
-                        },
-                        clearHighlightAutomatically: true
-                    )
-                ])
-            } else {
-                contactOptions = .single([])
-            }
-        } else if case .starGiftDeposit = source {
-            allowChannelsInSearch = true
-            contactOptions = .single([
-                ContactListAdditionalOption(
-                    title: presentationData.strings.Gift_Transfer_MoveToGifts,
-                    icon: .generic(walletMoveActionIcon("Wallet/MoveToGifts")!),
-                    style: .generic,
-                    action: {
-                        presentDepositAlertImpl?()
-                    },
-                    clearHighlightAutomatically: true
-                )
-            ])
-        } else if currentBirthdays != nil || "".isEmpty {
-            contactOptions = context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Birthday(id: context.account.peerId))
-            |> map { birthday in
-                if birthday == nil {
-                    return [ContactListAdditionalOption(
-                        title: presentationData.strings.Premium_Gift_ContactSelection_AddBirthday,
-                        icon: .generic(UIImage(bundleImageName: "Contact List/AddBirthdayIcon")!),
-                        action: {
-                            presentBirthdayPickerImpl?()
-                        },
-                        clearHighlightAutomatically: true
-                    )]
-                } else {
-                    return []
-                }
-            }
-            |> deliverOnMainQueue
-        } else {
-            contactOptions = .single([])
-        }
-        
-        var openProfileImpl: ((EnginePeer) -> Void)?
-        var sendMessageImpl: ((EnginePeer) -> Void)?
-        
-        let title: String
-        if case .starGiftTransfer = source {
-            title = presentationData.strings.Gift_Transfer_Title
-        } else if case .starGiftDeposit = source {
-            title = presentationData.strings.Gift_Transfer_Title
-        } else {
-            title = presentationData.strings.Gift_PremiumOrStars_Title
-        }
-        
-        let options = Promise<[PremiumGiftCodeOption]>()
-        options.set(context.engine.payments.premiumGiftCodeOptions(peerId: nil))
-        let controller = context.sharedContext.makeContactSelectionController(ContactSelectionControllerParams(
-            context: context,
-            mode: mode,
-            autoDismiss: false,
-            title: { _ in return title },
-            options: contactOptions,
-            allowChannelsInSearch: allowChannelsInSearch,
-            openProfile: { peer in
-                openProfileImpl?(peer)
-            },
-            sendMessage: { peer in
-                sendMessageImpl?(peer)
-            }
-        ))
-        controller.navigationPresentation = .modal
-        
-        let _ = (combineLatest(
-            queue: Queue.mainQueue(),
-            controller.result,
-            options.get() |> distinctUntilChanged
-        )).startStandalone(next: { [weak controller] result, options in
-            if let (peers, _, _, _, _, _) = result, let contactPeer = peers.first, case let .peer(peer, _, _) = contactPeer, let starsContext = context.starsContext {
-                if case .starGiftTransfer = source {
-                    presentTransferAlertImpl?(peer)
-                } else if case .starGiftDeposit = source {
-                    presentTransferAlertImpl?(peer)
-                } else {
-                    let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.DisallowedGifts(id: peer.id))
-                    |> deliverOnMainQueue).start(next: { disallowedGifts in
-                        if let disallowedGifts, disallowedGifts == TelegramDisallowedGifts.All && peer.id != context.account.peerId {
-                            let alertController = textAlertController(context: context, title: nil, text: presentationData.strings.Gift_Send_GiftsDisallowed(peer.compactDisplayTitle).string, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
-                            controller?.present(alertController, in: .window(.root))
-                            return
-                        }
-                        let premiumOptions = options.filter { $0.users == 1 }.map { CachedPremiumGiftOption(months: $0.months, currency: $0.currency, amount: $0.amount, botUrl: "", storeProductId: $0.storeProductId) }
-                        let giftController = GiftOptionsScreen(context: context, starsContext: starsContext, peerId: peer.id, premiumOptions: premiumOptions, hasBirthday: currentBirthdays?[peer.id] != nil)
-                        giftController.navigationPresentation = .modal
-                        controller?.push(giftController)
-                    })
-                }
-            }
-        })
-        
-        sendMessageImpl = { [weak self, weak controller] peer in
-            guard let self, let controller, let navigationController = controller.navigationController as? NavigationController else {
-                return
-            }
-            self.navigateToChatController(
-                NavigateToChatControllerParams(
-                    navigationController: navigationController,
-                    context: context,
-                    chatLocation: .peer(peer)
-                )
-            )
-        }
-        
-        openProfileImpl = { [weak self, weak controller] peer in
-            guard let self, let controller else {
-                return
-            }
-            // The screen is replaced once the profile's local data is read.
-            Task { @MainActor [weak controller] in
-                self.pushPeerInfoController(context: context, peer: peer, avatarInitiallyExpanded: peer.smallProfileImage != nil, source: controller, push: { [weak controller] infoController in
-                    controller?.replace(with: infoController)
-                })
-            }
-        }
-        
-        presentBirthdayPickerImpl = { [weak controller] in
-            guard let controller else {
-                return
-            }
-            let _ = context.engine.notices.dismissServerProvidedSuggestion(suggestion: ServerProvidedSuggestion.setupBirthday.id).startStandalone()
-                    
-            let settingsPromise: Promise<AccountPrivacySettings?>
-            if let rootController = context.sharedContext.mainWindow?.viewController as? TelegramRootControllerInterface, let current = rootController.getPrivacySettings() {
-                settingsPromise = current
-            } else {
-                settingsPromise = Promise()
-                settingsPromise.set(.single(nil) |> then(context.engine.privacy.requestAccountPrivacySettings() |> map(Optional.init)))
-            }
-            let birthdayController = BirthdayPickerScreen(context: context, settings: settingsPromise.get(), openSettings: { [controller] in
-                context.sharedContext.makeBirthdayPrivacyController(context: context, settings: settingsPromise, openedFromBirthdayScreen: true, present: { [weak controller] c in
-                    controller?.push(c)
-                })
-            }, completion: { [weak controller] value in
-                let _ = context.engine.accountData.updateBirthday(birthday: value).startStandalone()
-                
-                controller?.present(UndoOverlayController(presentationData: presentationData, content: .actionSucceeded(title: nil, text: presentationData.strings.Birthday_Added, cancel: nil, destructive: false), elevatedLayout: false, action: { _ in
-                    return true
-                }), in: .current)
-            })
-            controller.push(birthdayController)
-        }
-        
-        presentExportAlertImpl = { [weak controller] in
-            guard let controller, case let .starGiftTransfer(_, reference, gift, _, canExportDate, _, savedToProfile) = source, let canExportDate else {
-                return
-            }
-            let currentTime = Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
-            if currentTime > canExportDate, let walletAddress = context.walletContext?.stateValue.walletAddress, let navigationController = controller.navigationController as? NavigationController {
-                controller.view.window?.endEditing(true)
-                navigationController.setViewControllers(navigationController.viewControllers.filter { $0 !== controller }, animated: true)
-                guard let giftController = navigationController.viewControllers.last as? ViewController else {
-                    return
-                }
-                let alertController = giftMoveToWalletAlertController(context: context, address: walletAddress, keepOnProfile: savedToProfile, commit: { [weak giftController, weak navigationController] keepOnProfile in
-                    requestGiftMoveToWallet(context: context, reference: reference, keepOnProfile: keepOnProfile, withdraw: withdraw, present: { [weak giftController] c in
-                        giftController?.present(c, in: .window(.root))
-                    }, completion: { [weak giftController, weak navigationController] in
-                        guard let navigationController else {
-                            return
-                        }
-                        if let giftViewScreen = giftController as? GiftViewScreen {
-                            giftViewScreen.dismissAnimated()
-                        } else {
-                            navigationController.setViewControllers(navigationController.viewControllers.filter { !($0 is GiftViewScreen) }, animated: true)
-                        }
-                        
-                        Queue.mainQueue().after(0.4) {
-                            presentGiftMovedToast(context: context, navigationController: navigationController, gift: gift, toWallet: true)
-                        }
-                    })
-                })
-                giftController.present(alertController, in: .window(.root))
-            } else if currentTime > canExportDate {
-                let alertController = giftWithdrawAlertController(context: context, gift: gift, commit: { [weak controller] in
-                    requestGiftWithdrawalUrl(context: context, reference: reference, present: { [weak controller] c, _ in
-                        controller?.present(c, in: .window(.root))
-                    }, completion: { [weak controller] url in
-                        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                        context.sharedContext.openExternalUrl(context: context, urlContext: .generic, url: url, forceExternal: true, presentationData: presentationData, navigationController: nil, dismissInput: {})
-                        
-                        guard let controller, let navigationController = controller.navigationController as? NavigationController else {
-                            return
-                        }
-                        var controllers = navigationController.viewControllers
-                        controllers = controllers.filter { !($0 is ContactSelectionController) }
-                        navigationController.setViewControllers(controllers, animated: true)
-                    })
-                })
-                controller.present(alertController, in: .window(.root))
-            } else {
-                let delta = canExportDate - currentTime
-                let days: Int32 = Int32(ceil(Float(delta) / 86400.0))
-                let daysString = presentationData.strings.Gift_Transfer_UnlockPending_Text_Days(days)
-                let title = presentationData.strings.Gift_Transfer_UnlockPending_Title
-                let text = presentationData.strings.Gift_Transfer_UnlockPending_Text(daysString).string
-                let alertController = textAlertController(context: context, title: title, text: text, actions: [
-                    TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})
-                ])
-                controller.present(alertController, in: .window(.root))
-            }
-        }
-        
-        let optionsPromise = Promise<[StarsTopUpOption]?>(nil)
-        if let state = context.starsContext?.currentState, state.balance < StarsAmount(value: 100, nanos: 0) {
-            optionsPromise.set(context.engine.payments.starsTopUpOptions()
-            |> map(Optional.init))
-        }
-        
-        presentDepositAlertImpl = { [weak controller] in
-            guard let controller, case let .starGiftDeposit(_, gift) = source else {
-                return
-            }
-            let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
-            |> deliverOnMainQueue).start(next: { [weak controller] peer in
-                guard let controller, let peer, let navigationController = controller.navigationController as? NavigationController else {
-                    return
-                }
-                controller.view.window?.endEditing(true)
-                navigationController.setViewControllers(navigationController.viewControllers.filter { $0 !== controller }, animated: true)
-                guard let giftController = navigationController.viewControllers.last as? ViewController else {
-                    return
-                }
-                // The alert stays up with a progress on its button until the deposit is submitted, then closes with the gift screen.
-                let alertController = giftMoveToProfileAlertController(context: context, peer: peer, networkFee: giftDepositNetworkFee(context: context, gift: gift), commitWithProgress: { [weak giftController, weak navigationController] done in
-                    guard let completion else {
-                        done()
-                        return
-                    }
-                    let _ = (completion([context.account.peerId])
-                    |> deliverOnMainQueue).startStandalone(error: { [weak giftController] _ in
-                        done()
-                        let alertController = textAlertController(context: context, title: nil, text: presentationData.strings.Gift_Send_ErrorUnknown, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})])
-                        giftController?.present(alertController, in: .window(.root))
-                    }, completed: { [weak giftController, weak navigationController] in
-                        done()
-                        guard let navigationController else {
-                            return
-                        }
-                        if let giftViewScreen = giftController as? GiftViewScreen {
-                            giftViewScreen.dismissAnimated()
-                        }
-                        Queue.mainQueue().after(0.4) {
-                            presentGiftMovedToast(context: context, navigationController: navigationController, gift: gift, toWallet: false)
-                        }
-                    })
-                })
-                giftController.present(alertController, in: .window(.root))
-            })
-        }
-        
-        presentTransferAlertImpl = { [weak controller] peer in
-            let gift: StarGift.UniqueGift
-            let transferStars: Int64
-            if case let .starGiftTransfer(_, _, transferGift, transferGiftStars, _, _, _) = source {
-                gift = transferGift
-                transferStars = transferGiftStars
-            } else if case let .starGiftDeposit(_, depositGift) = source {
-                gift = depositGift
-                transferStars = 0
-            } else {
-                return
-            }
-            guard let controller else {
-                return
-            }
-            controller.view.window?.endEditing(true)
-            
-            var dismissAlertImpl: (() -> Void)?
-            let alertController = giftTransferAlertController(
-                context: context,
-                gift: gift,
-                peer: peer,
-                transferStars: transferStars,
-                navigationController: controller.navigationController as? NavigationController,
-                commit: { [weak controller] in
-                    let proceed: (Bool) -> Void = { waitForTopUp in
-                        guard let controller, let navigationController = controller.navigationController as? NavigationController else {
-                            return
-                        }
-                        
-                        if let completion {
-                            let _ = (completion([peer.id])
-                            |> deliverOnMainQueue).startStandalone(error: { [weak navigationController] error in
-                                guard let navigationController else {
-                                    return
-                                }
-                                dismissAlertImpl?()
-                                
-                                var errorText: String?
-                                switch error {
-                                case .disallowedStarGift:
-                                    errorText = presentationData.strings.Gift_Send_ErrorDisallowed(peer.compactDisplayTitle).string
-                                default:
-                                    errorText = presentationData.strings.Gift_Send_ErrorUnknown
-                                }
-                                
-                                if let errorText = errorText {
-                                    let alertController = textAlertController(context: context, title: nil, text: errorText, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})], parseMarkdown: true)
-                                    if let lastController = navigationController.viewControllers.last as? ViewController {
-                                        lastController.present(alertController, in: .window(.root))
-                                    }
-                                }
-                            }, completed: { [weak navigationController] in
-                                guard let navigationController else {
-                                    return
-                                }
-                                dismissAlertImpl?()
-
-                                // The stack edit and its follow-ups. A channel's profile (its Gifts) is appended: then
-                                // they wait for the profile's local data.
-                                func editStack(navigationController: NavigationController, profileController: ViewController?) {
-                                    var controllers = navigationController.viewControllers
-                                    controllers = controllers.filter { !($0 is ContactSelectionController) }
-                                    if !isChannelGift {
-                                        if peer.id.namespace == Namespaces.Peer.CloudChannel {
-                                            if let profileController {
-                                                controllers.append(profileController)
-                                            }
-                                        } else {
-                                            var foundController = false
-                                            for controller in controllers.reversed() {
-                                                if let chatController = controller as? ChatController, case .peer(id: peer.id) = chatController.chatLocation {
-                                                    chatController.hintPlayNextOutgoingGift()
-                                                    foundController = true
-                                                    break
-                                                }
-                                            }
-                                            if !foundController {
-                                                let chatController = context.sharedContext.makeChatController(context: context, chatLocation: .peer(id: peer.id), subject: nil, botStart: nil, mode: .standard(.default), params: nil)
-                                                chatController.hintPlayNextOutgoingGift()
-                                                controllers.append(chatController)
-                                            }
-                                        }
-                                    }
-                                    navigationController.setViewControllers(controllers, animated: true)
-                                
-                                    Queue.mainQueue().after(0.3) {
-                                        let tooltipController = UndoOverlayController(
-                                            presentationData: presentationData,
-                                            content: .forward(savedMessages: false, text: presentationData.strings.Gift_Transfer_Success("\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: presentationData.dateTimeFormat))", peer.displayTitle(strings: presentationData.strings, displayOrder: presentationData.nameDisplayOrder)).string),
-                                            elevatedLayout: false,
-                                            action: { _ in return true }
-                                        )
-                                        if let lastController = navigationController.viewControllers.last as? ViewController {
-                                            lastController.present(tooltipController, in: .window(.root))
-                                        }
-                                    
-                                        Queue.mainQueue().after(0.5) {
-                                            var controllers = navigationController.viewControllers
-                                            controllers = controllers.filter { !($0 is GiftViewScreen) }
-                                            navigationController.setViewControllers(controllers, animated: false)
-                                        }
-                                    }
-                                }
-                                if !isChannelGift && peer.id.namespace == Namespaces.Peer.CloudChannel {
-                                    Task { @MainActor [weak navigationController] in
-                                        let profileController = await context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .gifts, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil)
-                                        guard let navigationController else {
-                                            return
-                                        }
-                                        editStack(navigationController: navigationController, profileController: profileController)
-                                    }
-                                } else {
-                                    editStack(navigationController: navigationController, profileController: nil)
-                                }
-                            })
-                        }
-                    }
-                    
-                    if transferStars > 0, let starsContext = context.starsContext, let starsState = starsContext.currentState {
-                        if starsState.balance < StarsAmount(value: transferStars, nanos: 0) {
-                            let _ = (optionsPromise.get()
-                            |> filter { $0 != nil }
-                            |> take(1)
-                            |> deliverOnMainQueue).startStandalone(next: { [weak controller] options in
-                                let purchaseController = context.sharedContext.makeStarsPurchaseScreen(
-                                    context: context,
-                                    starsContext: starsContext,
-                                    options: options ?? [],
-                                    purpose: .transferStarGift(requiredStars: transferStars),
-                                    targetPeerId: nil,
-                                    customTheme: nil,
-                                    completion: { stars in
-                                        starsContext.add(balance: StarsAmount(value: stars, nanos: 0))
-                                        proceed(true)
-                                    }
-                                )
-                                controller?.push(purchaseController)
-                            })
-                        } else {
-                            proceed(false)
-                        }
-                    } else {
-                        proceed(false)
-                    }
-                }
-            )
-            controller.present(alertController, in: .current)
-            
-            dismissAlertImpl = { [weak alertController] in
-                alertController?.dismiss()
-            }
-        }
-        
-        return controller
+        return self.unavailableGiftScreen(context: context)
     }
-    
+
     public func makeGiftOptionsController(context: AccountContext, peerId: EnginePeer.Id, premiumOptions: [CachedPremiumGiftOption], hasBirthday: Bool, completion: (() -> Void)?) -> ViewController {
-        guard let starsContext = context.starsContext else {
-            fatalError()
-        }
-        let controller = GiftOptionsScreen(context: context, starsContext: starsContext, peerId: peerId, premiumOptions: premiumOptions, hasBirthday: hasBirthday, completion: completion)
-        controller.navigationPresentation = .modal
-        return controller
+        return self.unavailableGiftScreen(context: context)
     }
-    
+
     public func makeGiftCollectiblesController(context: AccountContext, peerId: EnginePeer.Id) -> ViewController {
-        guard let starsContext = context.starsContext else {
-            fatalError()
-        }
-        let controller = GiftOptionsScreen(context: context, starsContext: starsContext, peerId: peerId, premiumOptions: [], hasBirthday: false, opensCollectibles: true)
-        controller.navigationPresentation = .modal
-        return controller
+        return self.unavailableGiftScreen(context: context)
     }
-    
+
     public func makeGiftStoreController(context: AccountContext, peerId: EnginePeer.Id, gift: StarGift.Gift) -> ViewController {
-        let controller = GiftStoreScreen(context: context, peerId: peerId, gift: gift)
-        return controller
+        return self.unavailableGiftScreen(context: context)
     }
-    
+
     public func makePremiumPrivacyControllerController(context: AccountContext, subject: PremiumPrivacySubject, peerId: EnginePeer.Id) -> ViewController {
         let mappedSubject: PremiumPrivacyScreen.Subject
         let introSource: PremiumIntroSource
@@ -4937,227 +3271,62 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return StarsIntroScreen(context: context)
     }
 
-    public func makeWalletScreen(context: AccountContext, opensCollectibles: Bool) -> ViewController {
-        guard let walletContext = context.walletContext else {
-            fatalError()
-        }
-
-        return WalletScreen(
-            context: context,
-            walletContext: walletContext,
-            opensCollectibles: opensCollectibles
-        )
-    }
-
-    public func makeWalletReceiveScreen(context: AccountContext, address: String) -> ViewController {
-        return WalletReceiveScreen(context: context, address: address)
-    }
-
-    public func makeWalletReceiveScreen(context: AccountContext, address: String, isOwnWallet: Bool) -> ViewController {
-        return WalletReceiveScreen(context: context, address: address, isOwnWallet: isOwnWallet)
-    }
-
-    public func makeWalletReceiveScreen(context: AccountContext, address: String, appeared: @escaping () -> Void) -> ViewController {
-        return WalletReceiveScreen(context: context, address: address, appeared: appeared)
-    }
-
-    public func makeWalletImportScreen(context: AccountContext, mode: WalletImportScreenMode, completion: (() -> Void)?) -> ViewController {
-        guard let walletContext = context.walletContext else {
-            preconditionFailure("Wallet is only available in the main account context")
-        }
-        return WalletImportScreen(context: context, walletContext: walletContext, mode: mode, completion: completion)
-    }
-
-    public func makeWalletSettingsScreen(context: AccountContext) -> ViewController {
-        guard let walletContext = context.walletContext else {
-            preconditionFailure("Wallet is only available in the main account context")
-        }
-        return WalletSettingsScreen(context: context, walletContext: walletContext)
-    }
-
-    public func makeWalletAppsScreen(context: AccountContext) -> ViewController {
-        guard let walletContext = context.walletContext else {
-            preconditionFailure("Wallet is only available in the main account context")
-        }
-        return WalletAppsScreen(context: context, walletContext: walletContext)
-    }
-
-    public func makeWalletWordsScreen(context: AccountContext, words: [String], verify: Bool, dismissOnBackgroundOrLock: Bool = false, completion: (() -> Void)?) -> ViewController {
-        return WalletWordsScreen(context: context, words: words, verify: verify, dismissOnBackgroundOrLock: dismissOnBackgroundOrLock, completion: completion)
-    }
-
-    public func makeWalletWordsScreen(context: AccountContext, words: [String], mode: WalletWordsScreenMode, completion: (() -> Void)?) -> ViewController {
-        return WalletWordsScreen(context: context, words: words, mode: mode, completion: completion)
-    }
-    
-    public func makeWalletInfoScreen(context: AccountContext, mode: WalletInfoScreenMode, completion: (() -> Void)?) -> ViewController {
-        return WalletInfoScreen(context: context, mode: mode, completion: completion)
-    }
-
-    public func makeWalletInfoScreen(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>), mode: WalletInfoScreenMode, completion: (() -> Void)?) -> ViewController {
-        return WalletInfoScreen(context: context, updatedPresentationData: updatedPresentationData, mode: mode, completion: completion)
-    }
-
-    public func makeWalletConnectScreen(context: AccountContext, walletContext: WalletContext, request: WalletContext.TonConnectRequest, cancelled: @escaping () -> Void, connect: @escaping (@escaping (Result<Void, WalletContext.WalletError>) -> Void) -> Void) -> ViewController {
-        return WalletConnectScreen(context: context, walletContext: walletContext, request: request, cancelled: cancelled, connect: connect)
-    }
-
-    public func makeWalletTransferScreen(context: AccountContext, walletContext: WalletContext, request: WalletContext.TonConnectOperationRequest, requester: EnginePeer?, ignoresTouchesFor: Double, cancelled: @escaping () -> Void, confirm: @escaping (@escaping (Result<Void, WalletContext.WalletError>) -> Void) -> Void) -> ViewController {
-        return WalletTransferScreen(context: context, walletContext: walletContext, request: request, requester: requester, ignoresTouchesFor: ignoresTouchesFor, cancelled: cancelled, confirm: confirm)
-    }
-
-    public func makeWalletTransactionScreen(context: AccountContext, transaction: WalletContext.Transaction, fromChat: Bool, decryptCommentOnOpen: Bool) -> ViewController {
-        return WalletTransactionScreen(context: context, transaction: transaction, fromChat: fromChat, decryptCommentOnOpen: decryptCommentOnOpen)
-    }
-
-    public func makeWalletTransactionScreen(context: AccountContext, walletContext: WalletContext, transaction: WalletContext.Transaction, fromChat: Bool, decryptCommentOnOpen: Bool) -> ViewController {
-        return WalletTransactionScreen(context: context, walletContext: walletContext, transaction: transaction, fromChat: fromChat, decryptCommentOnOpen: decryptCommentOnOpen)
-    }
-
-    public func makeWalletTransactionScreen(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>), walletContext: WalletContext, transaction: WalletContext.Transaction, fromChat: Bool, decryptCommentOnOpen: Bool) -> ViewController {
-        return WalletTransactionScreen(context: context, updatedPresentationData: updatedPresentationData, walletContext: walletContext, transaction: transaction, fromChat: fromChat, decryptCommentOnOpen: decryptCommentOnOpen)
-    }
-
-    public func makeWalletTransactionPreviewScreen(context: AccountContext, walletContext: WalletContext, preparedTransfer: WalletContext.PreparedTransfer, dismissSendScreen: @escaping () -> Void) -> ViewController {
-        return WalletTransactionPreviewScreen(
-            context: context,
-            walletContext: walletContext,
-            preparedTransfer: preparedTransfer,
-            dismissSendScreen: dismissSendScreen
-        )
-    }
-
-    public func makeWalletTransactionPreviewScreen(context: AccountContext, walletContext: WalletContext, address: String, amount: Int64, sendAll: Bool, comment: String?, initialFee: Int64?, dismissSendScreen: @escaping () -> Void) -> ViewController {
-        return WalletTransactionPreviewScreen(
-            context: context,
-            walletContext: walletContext,
-            address: address,
-            amount: amount,
-            sendAll: sendAll,
-            comment: comment,
-            initialFee: initialFee,
-            dismissSendScreen: dismissSendScreen
-        )
-    }
-
-    public func makeWalletTransactionPreviewScreen(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>), walletContext: WalletContext, address: String, amount: Int64, sendAll: Bool, comment: String?, initialFee: Int64?, dismissSendScreen: @escaping () -> Void) -> ViewController {
-        return WalletTransactionPreviewScreen(
-            context: context,
-            updatedPresentationData: updatedPresentationData,
-            walletContext: walletContext,
-            address: address,
-            amount: amount,
-            sendAll: sendAll,
-            comment: comment,
-            initialFee: initialFee,
-            dismissSendScreen: dismissSendScreen
-        )
-    }
-
-    public func makeWalletTransactionPreviewScreen(context: AccountContext, walletContext: WalletContext, address: String, recipientPeer: EnginePeer?, collectible: WalletContext.Collectible, comment: String?, dismissSendScreen: @escaping () -> Void) -> ViewController {
-        return WalletTransactionPreviewScreen(
-            context: context,
-            walletContext: walletContext,
-            address: address,
-            recipientPeer: recipientPeer,
-            amount: 0,
-            sendAll: false,
-            comment: comment,
-            collectible: collectible,
-            dismissSendScreen: dismissSendScreen
-        )
-    }
-
-    public func makeWalletCollectibleScreen(context: AccountContext, walletContext: WalletContext, collectible: WalletContext.Collectible, stickerHost: WalletCollectibleStickerHost?, collectibleSent: @escaping (String) -> Void, giftUpdated: @escaping (StarGift.UniqueGift) -> Void) -> ViewController {
-        return WalletCollectibleScreen(
-            context: context,
-            walletContext: walletContext,
-            collectible: collectible,
-            stickerHost: stickerHost,
-            collectibleSent: collectibleSent,
-            giftUpdated: giftUpdated,
-            moveToGifts: { collectible, controller, completion in
-                guard let slug = collectible.giftSlug else {
-                    return
-                }
-                presentGiftMoveFromWalletToProfile(context: context, slug: slug, controller: controller, completion: completion)
-            }
-        )
-    }
-
-    public func authorizeWalletAccess(context: AccountContext, completion: @escaping (Bool) -> Void) {
-        let _ = passcodeEntryController(context: context, completion: completion).start(next: { [weak self] controller in
-            guard let self, let controller else {
-                return
-            }
-            self.mainWindow?.present(controller, on: .root)
-        })
-    }
-
     public func makeGiftViewScreen(context: AccountContext, message: EngineMessage, shareStory: ((StarGift.UniqueGift) -> Void)?) -> ViewController {
-        return GiftViewScreen(context: context, subject: .message(message), shareStory: shareStory)
+        return self.unavailableGiftScreen(context: context)
     }
-    
+
     public func makeGiftViewScreen(context: AccountContext, gift: StarGift.UniqueGift, shareStory: ((StarGift.UniqueGift) -> Void)?, openChatTheme: (() -> Void)?, dismissed: (() -> Void)?) -> ViewController {
-        let controller = GiftViewScreen(context: context, subject: .uniqueGift(gift, nil), shareStory: shareStory, openChatTheme: openChatTheme)
-        controller.disposed = {
-            dismissed?()
-        }
-        return controller
+        return self.unavailableGiftScreen(context: context)
     }
-    
+
     public func makeGiftViewScreen(context: AccountContext, profileGift: ProfileGiftsContext.State.StarGift, profileGiftsContext: ProfileGiftsContext?, dismissed: (() -> Void)?) -> ViewController {
-        let controller = GiftViewScreen(context: context, subject: .profileGift(context.account.peerId, profileGift), profileGiftsContext: profileGiftsContext)
-        controller.disposed = {
-            dismissed?()
-        }
-        return controller
+        return self.unavailableGiftScreen(context: context)
     }
-    
+
     public func makeGiftWearPreviewScreen(context: AccountContext, gift: StarGift, attributes: [StarGift.UniqueGift.Attribute]?) -> ViewController {
-        return GiftViewScreen(context: context, subject: .wearPreview(gift, attributes))
+        return self.unavailableGiftScreen(context: context)
     }
-    
+
     public func makeGiftUpgradePreviewScreen(context: AccountContext, gift: StarGift.Gift, attributes: [StarGift.UniqueGift.Attribute], peerName: String) -> ViewController {
-        return GiftViewScreen(context: context, subject: .upgradePreview(gift, attributes, peerName))
+        return self.unavailableGiftScreen(context: context)
     }
-    
+
     public func makeGiftAuctionInfoScreen(context: AccountContext, auctionContext: GiftAuctionContext, completion: (() -> Void)?) -> ViewController {
-        return GiftAuctionInfoScreen(context: context, auctionContext: auctionContext, completion: completion)
+        return self.unavailableGiftScreen(context: context)
     }
-    
+
     public func makeGiftAuctionBidScreen(context: AccountContext, toPeerId: EnginePeer.Id, text: String?, entities: [MessageTextEntity]?, hideName: Bool, auctionContext: GiftAuctionContext, acquiredGifts: Signal<[GiftAuctionAcquiredGift], NoError>?) -> ViewController {
-        return GiftAuctionBidScreen(context: context, toPeerId: toPeerId, text: text, entities: entities, hideName: hideName, auctionContext: auctionContext, acquiredGifts: acquiredGifts)
+        return self.unavailableGiftScreen(context: context)
     }
-    
+
     public func makeGiftAuctionViewScreen(context: AccountContext, auctionContext: GiftAuctionContext, peerId: EnginePeer.Id?, completion: @escaping (Signal<[GiftAuctionAcquiredGift], NoError>, [StarGift.UniqueGift.Attribute]?) -> Void) -> ViewController {
-        return GiftAuctionViewScreen(context: context, auctionContext: auctionContext, peerId: peerId, completion: completion)
+        return self.unavailableGiftScreen(context: context)
     }
-    
+
     public func makeGiftAuctionActiveBidsScreen(context: AccountContext) -> ViewController {
-        return GiftAuctionActiveBidsScreen(context: context)
+        return self.unavailableGiftScreen(context: context)
     }
-    
+
     public func makeGiftOfferScreen(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, gift: StarGift.UniqueGift, peer: EnginePeer, amount: CurrencyAmount, commit: @escaping () -> Void) -> ViewController {
-        return giftOfferAlertController(context: context, updatedPresentationData: updatedPresentationData, gift: gift, peer: peer, amount: amount, commit: commit)
+        return self.unavailableGiftScreen(context: context)
     }
-    
+
     public func makeGiftUpgradeVariantsScreen(context: AccountContext, gift: StarGift, crafted: Bool, attributes: [StarGift.UniqueGift.Attribute], selectedAttributes: [StarGift.UniqueGift.Attribute]?, focusedAttribute: StarGift.UniqueGift.Attribute?) -> ViewController {
-        return GiftUpgradeVariantsScreen(context: context, gift: gift, crafted: crafted, attributes: attributes, selectedAttributes: selectedAttributes, focusedAttribute: focusedAttribute)
+        return self.unavailableGiftScreen(context: context)
     }
-    
+
     public func makeGiftAuctionWearPreviewScreen(context: AccountContext, auctionContext: GiftAuctionContext, acquiredGifts: Signal<[GiftAuctionAcquiredGift], NoError>?, attributes: [StarGift.UniqueGift.Attribute], completion: @escaping () -> Void) -> ViewController {
-        return GiftAuctionWearPreviewScreen(context: context, auctionContext: auctionContext, attributes: attributes, completion: completion)
+        return self.unavailableGiftScreen(context: context)
     }
-    
+
     public func makeGiftCraftScreen(context: AccountContext, gift: StarGift.UniqueGift, profileGiftsContext: ProfileGiftsContext?) -> ViewController {
-        return GiftCraftScreen(context: context, gift: gift, profileGiftsContext: profileGiftsContext)
+        return self.unavailableGiftScreen(context: context)
     }
-    
+
     public func makeGiftDemoScreen(context: AccountContext) -> ViewController {
-        return GiftDemoScreen(context: context)
+        return self.unavailableGiftScreen(context: context)
     }
-    
+
     public func makeStorySharingScreen(context: AccountContext, subject: StorySharingSubject, parentController: ViewController) -> ViewController {
         let editorSubject: Signal<MediaEditorScreenImpl.Subject?, NoError>
         switch subject {
@@ -5680,6 +3849,8 @@ private func peerInfoControllerImpl(context: AccountContext, updatedPresentation
             switchToRecommendedChannels = true
         case .gifts:
             switchToGiftsTarget = .generic
+        case let .giftCollection(id):
+            switchToGiftsTarget = .collection(id)
         case .upgradableGifts:
             switchToGiftsTarget = .upgradable
         case .groupsInCommon:
@@ -5750,13 +3921,6 @@ private func peerInfoControllerImpl(context: AccountContext, updatedPresentation
         return PeerInfoScreenImpl(context: context, updatedPresentationData: updatedPresentationData, peerId: peer.id, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: isOpenedFromChat, reactionSourceMessageId: nil, callMessages: [], switchToMediaTarget: switchToMediaTarget)
     }
     return nil
-}
-
-private func useFlatModalCallsPresentation(context: AccountContext) -> Bool {
-    if let data = context.currentAppConfiguration.with({ $0 }).data, data["ios_killswitch_modalcalls"] != nil {
-        return false
-    }
-    return true
 }
 
 private func emojiClearGroupContextController(presentationData: PresentationData, title: String, sourceView: UIView, sourceRect: CGRect, action: @escaping () -> Void) -> ViewController {

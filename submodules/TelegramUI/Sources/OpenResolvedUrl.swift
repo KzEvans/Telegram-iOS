@@ -19,9 +19,7 @@ import JoinLinkPreviewUI
 import LanguageLinkPreviewUI
 import SettingsUI
 import UrlHandling
-import TelegramCallsUI
 import UndoUI
-import WalletContext
 import ImportStickerPackUI
 import PeerInfoUI
 import Markdown
@@ -36,7 +34,6 @@ import TelegramStringFormatting
 import TextFormat
 import BrowserUI
 import MediaEditorScreen
-import GiftSetupScreen
 import AlertComponent
 import ContactListUI
 import DeviceAccess
@@ -44,7 +41,6 @@ import ProxyServerPreviewScreen
 import AuthConfirmationScreen
 import OpenInExternalAppUI
 import CreateBotScreen
-import WalletSendScreen
 
 private func defaultNavigationForPeerId(_ peerId: EnginePeer.Id?, navigation: ChatControllerInteractionNavigateToPeer) -> ChatControllerInteractionNavigateToPeer {
     if case .default = navigation {
@@ -557,60 +553,16 @@ func openResolvedUrlImpl(
                     present(joinLinkPreviewController, nil)
                 }
             }
-        case let .joinCall(link):
+        case .joinCall, .joinVoiceChat:
             dismissInput()
-        
-            let progressSignal = Signal<Never, NoError> { subscriber in
-                progress?.set(.single(true))
-                return ActionDisposable {
-                    Queue.mainQueue().async() {
-                        progress?.set(.single(false))
-                    }
-                }
-            }
-            |> runOn(Queue.mainQueue())
-            |> delay(0.1, queue: Queue.mainQueue())
-            let progressDisposable = progressSignal.startStrict()
-            
-            var signal = context.engine.peers.joinCallLinkInformation(link)
-            signal = signal
-            |> afterDisposed {
-                Queue.mainQueue().async {
-                    progressDisposable.dispose()
-                }
-            }
-        
-            let _ = (signal
-            |> deliverOnMainQueue).startStandalone(next: { [weak navigationController] resolvedCallLink in
-                let _ = (context.engine.calls.getGroupCallPersistentSettings(callId: resolvedCallLink.id)
-                |> deliverOnMainQueue).startStandalone(next: { value in
-                    let value: PresentationGroupCallPersistentSettings = value?.get(PresentationGroupCallPersistentSettings.self) ?? PresentationGroupCallPersistentSettings.default
-                    
-                    if let currentGroupCallController = context.sharedContext.currentGroupCallController as? VoiceChatController, case let .group(groupCall) = currentGroupCallController.call, let currentCallId = groupCall.callId, currentCallId == resolvedCallLink.id {
-                        context.sharedContext.navigateToCurrentCall()
-                        return
-                    }
-                    
-                    navigationController?.pushViewController(context.sharedContext.makeJoinSubjectScreen(context: context, mode: JoinSubjectScreenMode.groupCall(JoinSubjectScreenMode.GroupCall(
-                        id: resolvedCallLink.id,
-                        accessHash: resolvedCallLink.accessHash,
-                        slug: link,
-                        inviter: resolvedCallLink.inviter,
-                        members: resolvedCallLink.members,
-                        totalMemberCount: resolvedCallLink.totalMemberCount,
-                        info: resolvedCallLink,
-                        enableMicrophoneByDefault: value.isMicrophoneEnabledByDefault
-                    ))))
-                })
-            }, error: { _ in
-                var elevatedLayout = true
-                if case .chat = urlContext {
-                    elevatedLayout = false
-                }
-                present(UndoOverlayController(presentationData: presentationData, content: .linkRevoked(text: presentationData.strings.Chat_ToastCallLinkExpired_Text), elevatedLayout: elevatedLayout, animateInAsReplacement: false, action: { _ in
-                    return true
-                }), nil)
-            })
+            progress?.set(.single(false))
+            present(textAlertController(
+                context: context,
+                updatedPresentationData: updatedPresentationData,
+                title: presentationData.strings.Call_ConnectionErrorTitle,
+                text: presentationData.strings.Stars_Transaction_Unsupported_Title,
+                actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]
+            ), nil)
         case let .localization(identifier):
             dismissInput()
             presentLanguageLinkPreview(context: context, identifier: identifier, present: { controller in
@@ -1135,12 +1087,16 @@ func openResolvedUrlImpl(
             if let navigationController = navigationController {
                 navigationController.pushViewController(controller, animated: true)
             }
-        case let .premiumMultiGift(reference):
+        case .premiumMultiGift, .collectible, .auction, .sendGift:
             dismissInput()
-            let controller = context.sharedContext.makePremiumGiftController(context: context, source: .deeplink(reference), completion: nil)
-            if let navigationController = navigationController {
-                navigationController.pushViewController(controller, animated: true)
-            }
+            progress?.set(.single(false))
+            present(textAlertController(
+                context: context,
+                updatedPresentationData: updatedPresentationData,
+                title: presentationData.strings.PeerInfo_PaneGifts,
+                text: presentationData.strings.Stars_Transaction_Unsupported_Title,
+                actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]
+            ), nil)
         case let .starsTopup(amount, purpose):
             dismissInput()
             if let starsContext = context.starsContext {
@@ -1184,52 +1140,16 @@ func openResolvedUrlImpl(
                     navigationController.pushViewController(controller, animated: true)
                 }
             }
-        case let .sendGrams(transfer, tonConnectUrl):
-            guard WalletConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isAvailable else {
-                present(UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: presentationData.strings.Wallet_Unavailable, timeout: nil, customUndoText: nil), action: { _ in return false }), nil)
-                return
-            }
-            if let tonConnectUrl {
-                dismissInput()
-                openWalletTonConnect(context: context) { $0.processTonConnectUrl(tonConnectUrl) }
-                return
-            }
-            guard let walletContext = context.walletContext, let navigationController else {
-                return
-            }
+        case .sendGrams:
             dismissInput()
-            if let transfer {
-                let controller: WalletSendScreen
-                switch transfer.recipient {
-                case let .peer(peer, resolvedAddress):
-                    controller = WalletSendScreen(
-                        context: context,
-                        peer: peer,
-                        walletContext: walletContext,
-                        resolvedAddress: resolvedAddress,
-                        initialAmountNanograms: transfer.amountNanograms,
-                        completed: { [weak navigationController] in
-                            guard let navigationController else {
-                                return
-                            }
-                            context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer), keepStack: .default, useExisting: true, completion: { chatController in
-                                chatController.scrollToEndOfHistory()
-                            }, forceOpenChat: true))
-                        }
-                    )
-                case let .address(address):
-                    controller = WalletSendScreen(
-                        context: context,
-                        walletContext: walletContext,
-                        address: address,
-                        initialAmountNanograms: transfer.amountNanograms
-                    )
-                }
-                controller.navigationPresentation = .modal
-                navigationController.pushViewController(controller, animated: true)
-            } else {
-                navigationController.pushViewController(context.sharedContext.makeWalletScreen(context: context), animated: true)
-            }
+            progress?.set(.single(false))
+            present(textAlertController(
+                context: context,
+                updatedPresentationData: updatedPresentationData,
+                title: nil,
+                text: presentationData.strings.Wallet_Unavailable,
+                actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]
+            ), nil)
         case .ton:
             dismissInput()
             if let tonContext = context.tonContext {
@@ -1239,24 +1159,6 @@ func openResolvedUrlImpl(
                     navigationController.pushViewController(controller, animated: true)
                 }
             }
-        case let .joinVoiceChat(peerId, invite):
-            let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
-            |> deliverOnMainQueue).start(next: { peer in
-                guard let peer = peer else {
-                    return
-                }
-                dismissInput()
-                if let navigationController = navigationController {
-                    context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(peer), completion: { chatController in
-                        guard let chatController = chatController as? ChatControllerImpl else {
-                            return
-                        }
-                        navigationController.currentWindow?.present(VoiceChatJoinScreen(context: context, peerId: peerId, invite: invite, join: { [weak chatController] call in
-                            chatController?.joinGroupCall(peerId: peerId, invite: invite, activeCall: EngineGroupCallDescription(call))
-                        }), on: .root, blockInteraction: false, completion: {})
-                    }))
-                }
-            })
         case .importStickers:
             dismissInput()
             if let navigationController = navigationController, let data = UIPasteboard.general.data(forPasteboardType: "org.telegram.third-party.stickerset"), let stickerPack = ImportStickerPack(data: data), !stickerPack.stickers.isEmpty {
@@ -1818,89 +1720,6 @@ func openResolvedUrlImpl(
                     present(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: presentationData.strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
                 }
             })
-        case let .collectible(result):
-        switch result {
-        case let .gift(gift):
-            var dismissedImpl: (() -> Void)?
-            if let storyProgressPauseContext = contentContext as? StoryProgressPauseContext {
-                let updateExternalController = storyProgressPauseContext.update
-                dismissedImpl = {
-                    updateExternalController(nil)
-                }
-            }
-            let controller = context.sharedContext.makeGiftViewScreen(context: context, gift: gift, shareStory: { [weak navigationController] uniqueGift in
-                Queue.mainQueue().after(0.15) {
-                    if let lastController = navigationController?.viewControllers.last as? ViewController {
-                        let controller = context.sharedContext.makeStorySharingScreen(context: context, subject: .gift(gift), parentController: lastController)
-                        navigationController?.pushViewController(controller)
-                    }
-                }
-            }, openChatTheme: nil, dismissed: {
-                dismissedImpl?()
-            })
-            navigationController?.pushViewController(controller)
-            
-            if let storyProgressPauseContext = contentContext as? StoryProgressPauseContext {
-                storyProgressPauseContext.update(controller)
-            }
-        case .alreadyBurned:
-            present(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: presentationData.strings.Resolve_GiftErrorBurned, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
-        case .invalidSlug:
-            present(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: presentationData.strings.Resolve_GiftErrorNotFound, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
-        }
-        case let .auction(auctionContext):
-            if let auctionContext, case .generic = auctionContext.gift {
-                if !auctionContext.isFinished, let currentBidPeerId = auctionContext.currentBidPeerId {
-                    let controller = context.sharedContext.makeGiftAuctionBidScreen(
-                        context: context,
-                        toPeerId: currentBidPeerId,
-                        text: nil,
-                        entities: nil,
-                        hideName: false,
-                        auctionContext: auctionContext,
-                        acquiredGifts: nil
-                    )
-                    navigationController?.pushViewController(controller)
-                } else {
-                    let controller = context.sharedContext.makeGiftAuctionViewScreen(
-                        context: context,
-                        auctionContext: auctionContext,
-                        peerId: nil,
-                        completion: { [weak navigationController] acquiredGifts, upgradeAttributes in
-                            if let upgradeAttributes {
-                                let controller = context.sharedContext.makeGiftAuctionWearPreviewScreen(context: context, auctionContext: auctionContext, acquiredGifts: acquiredGifts, attributes: upgradeAttributes, completion: {
-                                    let controller = context.sharedContext.makeGiftAuctionBidScreen(
-                                        context: context,
-                                        toPeerId: context.account.peerId,
-                                        text: "",
-                                        entities: [],
-                                        hideName: true,
-                                        auctionContext: auctionContext,
-                                        acquiredGifts: acquiredGifts
-                                    )
-                                    navigationController?.pushViewController(controller)
-                                })
-                                navigationController?.pushViewController(controller)
-                            } else {
-                                // A gift to oneself has no message to set up: straight to the bid.
-                                let controller = context.sharedContext.makeGiftAuctionBidScreen(
-                                    context: context,
-                                    toPeerId: context.account.peerId,
-                                    text: "",
-                                    entities: [],
-                                    hideName: true,
-                                    auctionContext: auctionContext,
-                                    acquiredGifts: acquiredGifts
-                                )
-                                navigationController?.pushViewController(controller)
-                            }
-                        }
-                    )
-                    navigationController?.pushViewController(controller)
-                }
-            } else {
-                present(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: presentationData.strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
-            }
         case let .messageLink(link):
             if let link {
                 if let navigationController = navigationController {
@@ -1929,30 +1748,65 @@ func openResolvedUrlImpl(
                 })
             }
         case let .giftCollection(peerId, id):
-            Task { @MainActor [weak navigationController] in
-                guard let peer = await context.engine.data.get(
-                    TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
-                ).get() else {
+            dismissInput()
+            let showUnavailable = {
+                present(textAlertController(
+                    context: context,
+                    updatedPresentationData: updatedPresentationData,
+                    title: presentationData.strings.PeerInfo_PaneGifts,
+                    text: presentationData.strings.Gift_View_UnavailableTitle,
+                    actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]
+                ), nil)
+            }
+            // Collections use Int32 IDs; 0 and -1 are reserved for the All and Create tabs.
+            guard let collectionId = Int32(exactly: id), collectionId != 0, collectionId != -1,
+                  let collectionNavigationController = navigationController ?? (context.sharedContext.mainWindow?.viewController as? NavigationController),
+                  let collectionOrigin = collectionNavigationController.topViewController else {
+                progress?.set(.single(false))
+                showUnavailable()
+                return
+            }
+            let originTab = (collectionOrigin as? TabBarController)?.currentController
+            progress?.set(.single(true))
+            Task { @MainActor [weak collectionNavigationController, weak collectionOrigin, weak originTab] in
+                defer {
+                    progress?.set(.single(false))
+                }
+                let peer = await context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)).get()
+                guard let origin = collectionOrigin, collectionNavigationController?.topViewController === origin, (origin as? TabBarController)?.currentController === originTab else {
                     return
                 }
-                
-                context.sharedContext.pushPeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: .giftCollection(id: id), push: { controller in
-                    navigationController?.pushViewController(controller)
-                })
-            }
-        case let .sendGift(peerId):
-            Task { @MainActor [weak navigationController] in
-                if let peerId {
-                    let giftOptions = await (context.engine.payments.premiumGiftCodeOptions(peerId: nil, onlyCached: true) |> filter { !$0.isEmpty }).get()
-                    
-                    let premiumOptions = giftOptions.filter { $0.users == 1 }.map { CachedPremiumGiftOption(months: $0.months, currency: $0.currency, amount: $0.amount, botUrl: "", storeProductId: $0.storeProductId) }
-                    let controller = context.sharedContext.makeGiftOptionsController(context: context, peerId: peerId, premiumOptions: premiumOptions, hasBirthday: false, completion: nil)
-                    controller.navigationPresentation = .modal
-                    navigationController?.pushViewController(controller)
-                } else {
-                    let controller = context.sharedContext.makePremiumGiftController(context: context, source: .settings(nil), completion: nil)
-                    navigationController?.pushViewController(controller)
+                guard let peer else {
+                    showUnavailable()
+                    return
                 }
+                switch peer {
+                case let .user(user) where !user.isDeleted && user.botInfo == nil && !user.flags.contains(.isSupport):
+                    break
+                case let .channel(channel) where !channel.isMonoForum:
+                    guard case .broadcast = channel.info else {
+                        showUnavailable()
+                        return
+                    }
+                default:
+                    showUnavailable()
+                    return
+                }
+                let available = await (isStarGiftCollectionAvailable(account: context.account, peerId: peer.id, collectionId: collectionId)
+                |> timeout(8.0, queue: .mainQueue(), alternate: .single(false))).get()
+                guard let collectionNavigationController, collectionNavigationController.topViewController === origin, (origin as? TabBarController)?.currentController === originTab else {
+                    return
+                }
+                guard available else {
+                    showUnavailable()
+                    return
+                }
+                context.sharedContext.pushPeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: .giftCollection(id: Int64(collectionId)), push: { [weak collectionNavigationController, weak origin, weak originTab] controller in
+                    guard let collectionNavigationController, let origin, collectionNavigationController.topViewController === origin, (origin as? TabBarController)?.currentController === originTab else {
+                        return
+                    }
+                    collectionNavigationController.pushViewController(controller)
+                })
             }
         case let .unknownDeepLink(path):
             let _ = (context.engine.resolve.getDeepLinkInfo(path: path)

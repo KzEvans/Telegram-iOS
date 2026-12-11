@@ -62,11 +62,9 @@ import HeaderPanelContainerComponent
 import MediaPlaybackHeaderPanelComponent
 import LiveLocationHeaderPanelComponent
 import TranslateHeaderPanelComponent
-import AdPanelHeaderPanelComponent
 import MessageFeeHeaderPanelComponent
 import LegacyChatHeaderPanelComponent
 import ChatSearchNavigationContentNode
-import GroupCallHeaderPanelComponent
 import PresentationDataUtils
 import TextProcessingScreen
 import Pasteboard
@@ -293,13 +291,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private var usePlainInputSeparator: Bool
     
     var adPanelMessage: Message? {
-        guard let headerPanelsComponentView = self.headerPanelsView?.view as? HeaderPanelContainerComponent.View else {
-            return nil
-        }
-        guard let adPanelView = headerPanelsComponentView.panel(forKey: AnyHashable("ad")) as? AdPanelHeaderPanelComponent.View else {
-            return nil
-        }
-        return adPanelView.message?._asMessage()
+        return nil
     }
     
     private let titleAccessoryPanelContainer: ChatControllerTitlePanelNodeContainer
@@ -1021,25 +1013,11 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         
         self.controllerInteraction.chatIsRotated = historyNodeRotated
         
-        var displayAdPeer: PeerId?
         var tag: MessageTags?
-        if !isChatPreview {
-            switch subject {
-            case let .tag(tagValue):
-                tag = tagValue
-            case .none, .message:
-                if case let .peer(peerId) = chatLocation {
-                    displayAdPeer = peerId
-                }
-            default:
-                break
-            }
+        if !isChatPreview, case let .tag(tagValue) = subject {
+            tag = tagValue
         }
-        if let displayAdPeer {
-            self.adMessagesContext = context.engine.messages.adMessages(peerId: displayAdPeer, activateManually: true)
-        } else {
-            self.adMessagesContext = nil
-        }
+        self.adMessagesContext = nil
 
         var getMessageTransitionNode: (() -> ChatMessageTransitionNodeImpl?)?
         self.historyNode = ChatHistoryListNodeImpl(context: context, updatedPresentationData: controller?.updatedPresentationData ?? (context.sharedContext.currentPresentationData.with({ $0 }), context.sharedContext.presentationData), chatLocation: chatLocation, chatLocationContextHolder: chatLocationContextHolder, adMessagesContext: self.adMessagesContext, tag: tag.flatMap { .tag($0) }, source: source, subject: subject, controllerInteraction: controllerInteraction, selectedMessages: self.selectedMessagesPromise.get(), rotated: historyNodeRotated, forcesCoreListBackend: ChatControllerNode.historyForcesCoreListBackend(chatPresentationInterfaceState.mode), isChatPreview: isChatPreview, messageTransitionNode: {
@@ -1857,62 +1835,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 )))
             )
         }
-        if !hideTopPanels, self.chatPresentationInterfaceState.search == nil, let groupCall = self.controller?.globalControlPanelsContextState?.groupCall {
-            headerPanels.append(HeaderPanelContainerComponent.Panel(
-                key: "groupCall",
-                orderIndex: 3,
-                component: AnyComponent(GroupCallHeaderPanelComponent(
-                    context: self.context,
-                    theme: self.chatPresentationInterfaceState.theme,
-                    strings: self.chatPresentationInterfaceState.strings,
-                    data: groupCall,
-                    onTapAction: { [weak self] in
-                        guard let self, let groupCall = self.controller?.globalControlPanelsContextState?.groupCall else {
-                            return
-                        }
-                        self.controller?.joinGroupCall(
-                            peerId: groupCall.peerId,
-                            invite: nil,
-                            activeCall: EngineGroupCallDescription(
-                                id: groupCall.info.id,
-                                accessHash: groupCall.info.accessHash,
-                                title: groupCall.info.title,
-                                scheduleTimestamp: groupCall.info.scheduleTimestamp,
-                                subscribedToScheduled: groupCall.info.subscribedToScheduled,
-                                isStream: groupCall.info.isStream
-                            )
-                        )
-                    },
-                    onNotifyScheduledTapAction: { [weak self] in
-                        guard let self, let controller = self.controller, let groupCall = self.controller?.globalControlPanelsContextState?.groupCall else {
-                            return
-                        }
-                        if groupCall.info.scheduleTimestamp != nil && !groupCall.info.subscribedToScheduled {
-                            let _ = self.context.engine.calls.toggleScheduledGroupCallSubscription(peerId: groupCall.peerId, reference: .id(id: groupCall.info.id, accessHash: groupCall.info.accessHash), subscribe: true).startStandalone()
-                            
-                            controller.controllerInteraction?.displayUndo(
-                                .universal(
-                                    animation: "anim_set_notification",
-                                    scale: 0.06,
-                                    colors: [
-                                        "Middle.Group 1.Fill 1": UIColor.white,
-                                        "Top.Group 1.Fill 1": UIColor.white,
-                                        "Bottom.Group 1.Fill 1": UIColor.white,
-                                        "EXAMPLE.Group 1.Fill 1": UIColor.white,
-                                        "Line.Group 1.Stroke 1": UIColor.white
-                                    ],
-                                    title: nil,
-                                    text: controller.presentationData.strings.Chat_ToastSubscribedToScheduledLiveStream_Text,
-                                    customUndoText: nil,
-                                    timeout: nil
-                                )
-                            )
-                        }
-                    }
-                )))
-            )
-        }
-        
         var hasTranslationPanel = false
         if !hideTopPanels, let _ = self.chatPresentationInterfaceState.translationState, self.emptyType == nil {
             if case .overlay = self.chatPresentationInterfaceState.mode {
@@ -1921,51 +1843,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             } else {
                 hasTranslationPanel = true
             }
-        }
-        
-        var displayAdPanel = false
-        if !hideTopPanels, let _ = self.chatPresentationInterfaceState.adMessage {
-            if let chatHistoryState = self.chatPresentationInterfaceState.chatHistoryState, case .loaded(false, _) = chatHistoryState {
-                if let user = chatPresentationInterfaceState.renderedPeer?.peer as? TelegramUser, user.botInfo != nil && !self.chatPresentationInterfaceState.peerIsBlocked && self.chatPresentationInterfaceState.hasAtLeast3Messages {
-                    displayAdPanel = true
-                }
-            }
-        }
-        if displayAdPanel, let adMessage = self.chatPresentationInterfaceState.adMessage {
-            headerPanels.append(HeaderPanelContainerComponent.Panel(
-                key: "ad",
-                orderIndex: 2,
-                component: AnyComponent(AdPanelHeaderPanelComponent(
-                    context: self.context,
-                    theme: self.chatPresentationInterfaceState.theme,
-                    strings: self.chatPresentationInterfaceState.strings,
-                    info: AdPanelHeaderPanelComponent.Info(
-                        message: EngineMessage(adMessage)
-                    ),
-                    action: { [weak self] message in
-                        guard let self else {
-                            return
-                        }
-                        self.controllerInteraction.activateAdAction(message.id, nil, false, false)
-                    },
-                    contextAction: { [weak self] message, sourceNode, gesture in
-                        guard let self else {
-                            return
-                        }
-                        self.controllerInteraction.adContextAction(message._asMessage(), sourceNode, gesture)
-                    },
-                    close: { [weak self] in
-                        guard let self, let adMessage = self.chatPresentationInterfaceState.adMessage else {
-                            return
-                        }
-                        if self.context.isPremium, let adAttribute = adMessage.adAttribute {
-                            self.controllerInteraction.removeAd(adAttribute.opaqueId)
-                        } else {
-                            self.controllerInteraction.openNoAdsDemo()
-                        }
-                    }
-                )))
-            )
         }
         
         var titleAccessoryPanelNode: ChatTitleAccessoryPanelNode?

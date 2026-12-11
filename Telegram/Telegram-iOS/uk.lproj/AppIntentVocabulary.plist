@@ -14,14 +14,6 @@
 		</dict>
 		<dict>
 			<key>IntentName</key>
-			<string>INStartCallIntent</string>
-			<key>IntentExamples</key>
-			<array>
-				<string>Зателефонуй Алісі через Telegram</string>
-			</array>
-		</dict>
-		<dict>
-			<key>IntentName</key>
 			<string>INSearchForMessagesIntent</string>
 			<key>IntentExamples</key>
 			<array>
@@ -34,14 +26,6 @@
 			<key>IntentExamples</key>
 			<array>
 				<string>Познач мої повідомлення в Telegram як прочитані</string>
-			</array>
-		</dict>
-		<dict>
-			<key>IntentName</key>
-			<string>INSearchCallHistoryIntent</string>
-			<key>IntentExamples</key>
-			<array>
-				<string>Покажи мої пропущені виклики в Telegram</string>
 			</array>
 		</dict>
 	</array>

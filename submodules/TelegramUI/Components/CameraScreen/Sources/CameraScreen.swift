@@ -29,8 +29,6 @@ import MediaAssetsContext
 import UndoUI
 import MetalEngine
 import ShareWithPeersScreen
-import TelegramVoip
-import TelegramCallsUI
 import GlassBarButtonComponent
 import PlainButtonComponent
 import StoryContainerScreen
@@ -435,7 +433,6 @@ private final class CameraScreenComponent: CombinedComponent {
         private(set) var liveStreamStory: EngineStoryItem?
         private(set) var liveStreamContent: StoryContentContext?
         private weak var liveStreamCall: PresentationGroupCall?
-        private var liveStreamVideoCapturer: OngoingCallVideoCapturer?
         private var liveStreamVideoDisposable: Disposable?
         
         var cameraState: CameraState?
@@ -1474,33 +1471,6 @@ private final class CameraScreenComponent: CombinedComponent {
         }
         
         func setupLiveStreamCamera(call: PresentationGroupCall) {
-            guard self.liveStreamVideoCapturer == nil, let call = call as? PresentationGroupCallImpl, let controller = self.getController(), let cameraState = self.cameraState else {
-                return
-            }
-            self.liveStreamCall = call
-                        
-            let liveStreamMediaSource = controller.node.liveStreamMediaSource
-            liveStreamMediaSource.setup(
-                isDualCameraEnabled: cameraState.isDualCameraEnabled,
-                dualCameraPosition: controller.node.pipPosition,
-                position: cameraState.position
-            )
-            
-            let videoCapturer = OngoingCallVideoCapturer(keepLandscape: false, isCustom: true)
-            self.liveStreamVideoCapturer = videoCapturer
-            
-            self.liveStreamVideoDisposable = liveStreamMediaSource.addOnVideoUpdated { [weak self, weak liveStreamMediaSource] in
-                guard let self, let liveStreamMediaSource, let videoCapturer = self.liveStreamVideoCapturer else {
-                    return
-                }
-                if let pixelBuffer = liveStreamMediaSource.currentVideoOutput, let sampleBuffer = sampleBufferFromPixelBuffer(pixelBuffer: pixelBuffer) {
-                    videoCapturer.injectSampleBuffer(sampleBuffer, rotation: .up, completion: {})
-                }
-            }
-            Queue.mainQueue().after(0.1) {
-                call.requestVideo(capturer: videoCapturer, useFrontCamera: false)
-                call.setIsMuted(action: .unmuted)
-            }
         }
         
         func updateZoom(fraction: CGFloat, isTablet: Bool) {

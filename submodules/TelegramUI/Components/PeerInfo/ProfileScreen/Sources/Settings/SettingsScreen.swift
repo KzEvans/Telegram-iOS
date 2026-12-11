@@ -100,7 +100,6 @@ public final class SettingsScreen: ViewControllerComponentContainer, PeerInfoScr
     let logoutConfirmationDisposable = MetaDisposable()
     let cachedFaq = Promise<ResolvedUrl?>(nil)
     var didSetCachedFaq = false
-    var isRefreshingWalletAvailability = false
     /// The bar's keys (QR, Search, Edit; Cancel and Done while editing).
     private(set) var barKeys: SettingsBarKeys?
     /// The search (`SettingsSearch`), hosted by the page.

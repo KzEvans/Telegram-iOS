@@ -5,12 +5,9 @@ import TelegramCore
 import UserNotifications
 import Intents
 import Postbox
-import PushKit
 import AsyncDisplayKit
 import TelegramUIPreferences
 import TelegramPresentationData
-import TelegramCallsUI
-import TelegramVoip
 import BuildConfig
 import BuildConfigExtra
 import DeviceCheck
@@ -51,8 +48,6 @@ import NavigationExpansionTransition
 import ContextUI
 import ContextControllerImpl
 import ProxyServerPreviewScreen
-import WalletContext
-import WalletSendScreen
 import PasscodeCore
 import LiquidGlassShapes
 import MTProtoRustEngine
@@ -64,11 +59,6 @@ import AlertComponent
 #endif
 
 private let handleVoipNotifications = false
-
-private func isTonTransferUrl(_ url: URL) -> Bool {
-    return url.scheme?.lowercased() == "ton" && url.host?.lowercased() == "transfer"
-        && WalletContext.transferAddress(from: url.absoluteString) != nil
-}
 
 private var testIsLaunched = false
 
@@ -228,7 +218,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     )
 }
 
-@objc(AppDelegate) class AppDelegate: UIResponder, UIApplicationDelegate, PKPushRegistryDelegate, UNUserNotificationCenterDelegate, URLSessionDelegate, URLSessionTaskDelegate {
+@objc(AppDelegate) class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate, URLSessionDelegate, URLSessionTaskDelegate {
     @objc var window: UIWindow?
     var nativeWindow: (UIWindow & WindowHost)?
     var mainWindow: Window1!
@@ -250,7 +240,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     private let sharedContextPromise = Promise<SharedApplicationContext>()
 
     private var accountManager: AccountManager<TelegramAccountManagerTypes>?
-    private var accountManagerState: AccountManagerState?
     
     private var contextValue: AuthorizedApplicationContext?
     private let context = Promise<AuthorizedApplicationContext?>()
@@ -270,15 +259,12 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     private let badgeDisposable = MetaDisposable()
     private let quickActionsDisposable = MetaDisposable()
     
-    private var pushRegistry: PKPushRegistry?
     
     private let notificationAuthorizationDisposable = MetaDisposable()
     
     private var replyFromNotificationsDisposables = DisposableSet()
-    private var watchedCallsDisposables = DisposableSet()
     
     private var _notificationTokenPromise: Promise<Data>?
-    private let voipTokenPromise = Promise<Data>()
     
     private var firebaseSecrets: [String: String] = [:] {
         didSet {
@@ -334,7 +320,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     
     private var alertActions: (primary: (() -> Void)?, other: (() -> Void)?)?
     
-    private let voipDeviceToken = Promise<Data?>(nil)
     private let regularDeviceToken = Promise<Data?>(nil)
     
     private var recaptchaClientsBySiteKey: [String: Promise<RecaptchaClient>] = [:]
@@ -346,9 +331,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         // Before any account asks for the speech model list: the library's version and this build.
         ChatInputDictationModels.registerClient()
         
-        let _ = voipTokenPromise.get().start(next: { token in
-            self.voipDeviceToken.set(.single(token))
-        })
         let _ = notificationTokenPromise.get().start(next: { token in
             self.regularDeviceToken.set(.single(token))
         })
@@ -561,7 +543,12 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         
         let baseAppBundleId = Bundle.main.bundleIdentifier!
         let appGroupName = "group.\(baseAppBundleId)"
-        try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .mainApp, biometricKeychainService: walletBiometricKeychainService), privateAccessGroup: {
+        // Existing passcode records can still reference this keychain service after Wallet is removed.
+        try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(
+            appGroupIdentifier: appGroupName,
+            processRole: .mainApp,
+            biometricKeychainService: "org.telegram.ton-wallet.vault.v1.biometric"
+        ), privateAccessGroup: {
             BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
         })
         let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
@@ -592,10 +579,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             apiHash: apiHash,
             languagesCategory: languagesCategory,
             appVersion: appVersion,
-            voipMaxLayer: PresentationCallManagerImpl.voipMaxLayer,
-            voipVersions: PresentationCallManagerImpl.voipVersions(includeExperimental: true, includeReference: false).map { version, supportsVideo -> CallSessionManagerImplementationVersion in
-                CallSessionManagerImplementationVersion(version: version, supportsVideo: supportsVideo)
-            },
+            voipMaxLayer: 0,
+            voipVersions: [],
             appData: self.regularDeviceToken.get() |> map { token in
                 let tokenEnvironment: String
                 #if DEBUG
@@ -826,21 +811,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         GlobalExperimentalSettings.isAppStoreBuild = buildConfig.isAppStoreBuild
         GlobalExperimentalSettings.enableFeed = false
         
-        var hasActiveCalls: Signal<Bool, NoError> = .single(false)
-        if CallKitIntegration.isAvailable, let callKitIntegration = CallKitIntegration.shared {
-            hasActiveCalls = callKitIntegration.hasActiveCalls
-        }
-        self.hasActiveAudioSession.set(
-            combineLatest(queue: .mainQueue(),
-                hasActiveCalls,
-                MediaManagerImpl.globalAudioSession.isActive()
-            )
-            |> map { hasActiveCalls, isActive -> Bool in
-                return hasActiveCalls || isActive
-            }
-            |> distinctUntilChanged
-        )
-        
+        self.hasActiveAudioSession.set(MediaManagerImpl.globalAudioSession.isActive() |> distinctUntilChanged)
+
         let applicationBindings = TelegramApplicationBindings(isMainApp: true, appBundleId: baseAppBundleId, appBuildType: buildConfig.isAppStoreBuild ? .public : .internal, containerPath: appGroupUrl.path, appSpecificScheme: buildConfig.appSpecificUrlScheme, openUrl: { url in
             var parsedUrl = URL(string: url)
             if let parsed = parsedUrl {
@@ -957,6 +929,10 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 }
             })
         }, requestSiriAuthorization: { completion in
+            guard buildConfig.isSiriEnabled else {
+                completion(false)
+                return
+            }
             if #available(iOS 10, *) {
                 INPreferences.requestSiriAuthorization { status in
                     if case .authorized = status {
@@ -1057,7 +1033,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }, chatReadsHeld: self.chatReadHold.isHeld)
         
         let accountManager: AccountManager<TelegramAccountManagerTypes> = setupAccountManager(basePath: rootPath + "/accounts-metadata", isTemporary: false, isReadOnly: false, useCaches: true, removeDatabaseOnError: true, resetLocalSecrets: {
-            try resetWalletLocalSecrets()
+            try PasscodeCredentialStore.shared.resetCredential(removingProtectedData: {})
         })
         self.accountManager = accountManager
 
@@ -1099,19 +1075,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             return true
         }
 
-        let pushRegistry = PKPushRegistry(queue: .main)
-        if #available(iOS 9.0, *) {
-            pushRegistry.desiredPushTypes = Set([.voIP])
-        }
-        self.pushRegistry = pushRegistry
-        pushRegistry.delegate = self
-
-        self.accountManagerState = extractAccountManagerState(records: accountManager._internalAccountRecordsSync())
-        let _ = (accountManager.accountRecords()
-        |> deliverOnMainQueue).start(next: { view in
-            self.accountManagerState = extractAccountManagerState(records: view)
-        })
-
         var systemUserInterfaceStyle: WindowUserInterfaceStyle = .light
         if #available(iOS 13.0, *) {
             if let traitCollection = window.rootViewController?.traitCollection {
@@ -1134,10 +1097,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 return (self.mainWindow?.viewController as? TelegramRootController)?.chatListController?.lockViewFrame
             })
             
-            var setPresentationCall: ((PresentationCall?) -> Void)?
-            let sharedContext = SharedAccountContextImpl(mainWindow: self.mainWindow, sharedContainerPath: legacyBasePath, basePath: rootPath, encryptionParameters: encryptionParameters, accountManager: accountManager, appLockContext: appLockContext, notificationController: nil, applicationBindings: applicationBindings, initialPresentationDataAndSettings: initialPresentationDataAndSettings, networkArguments: networkArguments, hasInAppPurchases: buildConfig.isAppStoreBuild && buildConfig.apiId == 1, rootPath: rootPath, legacyBasePath: legacyBasePath, apsNotificationToken: self.notificationTokenPromise.get() |> map(Optional.init), voipNotificationToken: self.voipTokenPromise.get() |> map(Optional.init), firebaseSecretStream: self.firebaseSecretStream.get(), setNotificationCall: { call in
-                setPresentationCall?(call)
-            }, navigateToChat: { accountId, peerId, messageId, alwaysKeepMessageId in
+            let sharedContext = SharedAccountContextImpl(mainWindow: self.mainWindow, sharedContainerPath: legacyBasePath, basePath: rootPath, encryptionParameters: encryptionParameters, accountManager: accountManager, appLockContext: appLockContext, notificationController: nil, applicationBindings: applicationBindings, initialPresentationDataAndSettings: initialPresentationDataAndSettings, networkArguments: networkArguments, hasInAppPurchases: buildConfig.isAppStoreBuild && buildConfig.apiId == 1, rootPath: rootPath, legacyBasePath: legacyBasePath, apsNotificationToken: self.notificationTokenPromise.get() |> map(Optional.init), firebaseSecretStream: self.firebaseSecretStream.get(), navigateToChat: { accountId, peerId, messageId, alwaysKeepMessageId in
                 self.openChatWhenReady(accountId: accountId, peerId: peerId, threadId: nil, messageId: messageId, storyId: nil, alwaysKeepMessageId: alwaysKeepMessageId)
             }, displayUpgradeProgress: { progress in
                 if let progress = progress {
@@ -1244,7 +1204,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 }
             }
             
-            let notificationManager = SharedNotificationManager(episodeId: self.episodeId, application: application, clearNotificationsManager: clearNotificationsManager, inForeground: applicationBindings.applicationInForeground, accounts: sharedContext.activeAccountContexts |> map { primary, accounts, _ in accounts.map({ ($0.1.account, $0.1.account.id == primary?.account.id) }) }, pollLiveLocationOnce: { accountId in
+            let notificationManager = SharedNotificationManager(episodeId: self.episodeId, clearNotificationsManager: clearNotificationsManager, inForeground: applicationBindings.applicationInForeground, accounts: sharedContext.activeAccountContexts |> map { primary, accounts, _ in accounts.map({ ($0.1.account, $0.1.account.id == primary?.account.id) }) }, pollLiveLocationOnce: { accountId in
                 let _ = (self.context.get()
                 |> filter {
                     return $0 != nil
@@ -1256,9 +1216,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                     }
                 })
             })
-            setPresentationCall = { call in
-                notificationManager.setNotificationCall(call, strings: sharedContext.currentPresentationData.with({ $0 }).strings)
-            }
             let liveLocationPolling = self.context.get()
             |> mapToSignal { context -> Signal<AccountRecordId?, NoError> in
                 if let context = context, let liveLocationManager = context.context.liveLocationManager {
@@ -1351,9 +1308,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             |> take(1)
             |> deliverOn(Queue.concurrentBackgroundQueue())
             |> mapToSignal { _, accountContexts, _ -> Signal<Int64, NoError> in
-                for (_, accountContext, _) in accountContexts {
-                    cleanupGroupCallLogs(account: accountContext.account)
-                }
                 return chatMediaSendRemoveStaleConvertedMedia(engines: accountContexts.map { $0.1.engine })
             }
         }).startStandalone(next: { removedSize in
@@ -1365,14 +1319,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         self.context.set(self.sharedContextPromise.get()
         |> deliverOnMainQueue
         |> mapToSignal { sharedApplicationContext -> Signal<AuthorizedApplicationContext?, NoError> in
-            // Read while the accounts are still opening, so that the primary account's context is not followed by a
-            // transaction on the account manager's queue and another hop to the main queue before the root is made.
-            let callListSettings = Promise<CallListSettings>()
-            callListSettings.set(sharedApplicationContext.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.callListSettings])
-            |> map { sharedData -> CallListSettings in
-                return sharedData.entries[ApplicationSpecificSharedDataKeys.callListSettings]?.get(CallListSettings.self) ?? .defaultSettings
-            })
-
             // On a cold start with several accounts the primary one arrives before the others are open
             // (`launchPrimaryAccountContext`); `activeAccountContexts` later carries the same context object.
             let launchPrimary = sharedApplicationContext.sharedContext.launchPrimaryAccountContext
@@ -1397,21 +1343,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 }
                 return true
             })
-            |> mapToSignal { context -> Signal<(AccountContext, CallListSettings)?, NoError> in
-                return callListSettings.get()
-                |> take(1)
-                |> map { callListSettings -> (AccountContext, CallListSettings)? in
-                    if let context = context {
-                        return (context, callListSettings)
-                    } else {
-                        return nil
-                    }
-                }
-            }
-            |> deliverOnMainQueue
-            |> map { accountAndSettings -> AuthorizedApplicationContext? in
-                return accountAndSettings.flatMap { context, callListSettings in
-                    return AuthorizedApplicationContext(sharedApplicationContext: sharedApplicationContext, mainWindow: self.mainWindow, context: context as! AccountContextImpl, accountManager: sharedApplicationContext.sharedContext.accountManager, showCallsTab: callListSettings.showTab, reinitializedNotificationSettings: {
+            |> map { account -> AuthorizedApplicationContext? in
+                return account.flatMap { context in
+                    return AuthorizedApplicationContext(sharedApplicationContext: sharedApplicationContext, mainWindow: self.mainWindow, context: context as! AccountContextImpl, accountManager: sharedApplicationContext.sharedContext.accountManager, reinitializedNotificationSettings: {
                         let _ = (self.context.get()
                         |> take(1)
                         |> deliverOnMainQueue).start(next: { context in
@@ -1702,9 +1636,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         })
         
         if let url = launchOptions?[.url] {
-            if let url = url as? URL, url.scheme == "tg" || url.scheme == "ton" || url.scheme == buildConfig.appSpecificUrlScheme || WalletContext.isTonConnectUrl(url.absoluteString) {
+            if let url = url as? URL, url.scheme == "tg" || url.scheme == buildConfig.appSpecificUrlScheme {
                 self.openUrlWhenReady(url: url, external: true)
-            } else if let urlString = url as? String, urlString.lowercased().hasPrefix("tg:") || urlString.lowercased().hasPrefix("ton:") || urlString.lowercased().hasPrefix("\(buildConfig.appSpecificUrlScheme):") || WalletContext.isTonConnectUrl(urlString), let url = URL(string: urlString) {
+            } else if let urlString = url as? String, urlString.lowercased().hasPrefix("tg:") || urlString.lowercased().hasPrefix("\(buildConfig.appSpecificUrlScheme):"), let url = URL(string: urlString) {
                 self.openUrlWhenReady(url: url, external: true)
             }
         }
@@ -1828,48 +1762,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         
         //self.addBackgroundDownloadTask()
         
-        let reflectorBenchmarkDisposable = MetaDisposable()
-        let runReflectorBenchmarkDisposable = MetaDisposable()
-        let _ = (self.context.get()
-        |> deliverOnMainQueue).startStandalone(next: { context in
-            reflectorBenchmarkDisposable.set(nil)
-            runReflectorBenchmarkDisposable.set(nil)
-            
-            guard let context = context?.context else {
-                return
-            }
-            var defaultAutoBenchmarkReflectors = false
-            if case .internal = context.sharedContext.applicationBindings.appBuildType {
-                defaultAutoBenchmarkReflectors = true
-            }
-            if context.sharedContext.immediateExperimentalUISettings.autoBenchmarkReflectors ?? defaultAutoBenchmarkReflectors {
-                reflectorBenchmarkDisposable.set((context.sharedContext.applicationBindings.applicationInForeground
-                |> distinctUntilChanged
-                |> deliverOnMainQueue).startStrict(next: { value in
-                    if value {
-                        let signal: Signal<ReflectorBenchmark.Results, NoError> = Signal { subscriber in
-                            var reflectorBenchmark: ReflectorBenchmark? = ReflectorBenchmark(address: "91.108.13.35", port: 599)
-                            reflectorBenchmark?.start(completion: { results in
-                                subscriber.putNext(results)
-                                subscriber.putCompletion()
-                            })
-                            
-                            return ActionDisposable {
-                                reflectorBenchmark = nil
-                            }
-                        }
-                        |> runOn(.mainQueue())
-                        |> delay(Double.random(in: 1.0 ..< 5.0), queue: Queue.mainQueue())
-                        runReflectorBenchmarkDisposable.set(signal.startStrict(next: { results in
-                            print("Reflector banchmark:\nBandwidth: \(results.bandwidthBytesPerSecond * 8 / 1024) kbit/s (expected \(results.expectedBandwidthBytesPerSecond * 8 / 1024) kbit/s)\nAvg latency: \(Int(results.averageDelay * 1000.0)) ms")
-                        }))
-                    } else {
-                        runReflectorBenchmarkDisposable.set(nil)
-                    }
-                }))
-            }
-        })
-                
         return true
     }
     
@@ -1913,7 +1805,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
 
         for context in connectionOptions.urlContexts {
             let url = context.url
-            if let buildConfig = self.buildConfig, url.scheme == "tg" || url.scheme == "ton" || url.scheme == buildConfig.appSpecificUrlScheme || WalletContext.isTonConnectUrl(url.absoluteString) {
+            if let buildConfig = self.buildConfig, url.scheme == "tg" || url.scheme == buildConfig.appSpecificUrlScheme {
                 self.openUrlWhenReady(url: url, external: true)
             } else {
                 self.handleOpenURL(url)
@@ -2351,360 +2243,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         })
     }
 
-    public func pushRegistry(_ registry: PKPushRegistry, didUpdate credentials: PKPushCredentials, for type: PKPushType) {
-        if #available(iOS 9.0, *) {
-            if case PKPushType.voIP = type {
-                Logger.shared.log("App \(self.episodeId)", "pushRegistry credentials: \(credentials.token as NSData)")
-                
-                self.voipTokenPromise.set(.single(credentials.token))
-            }
-        }
-    }
-    
-    public func pushRegistry(_ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload, for type: PKPushType, completion: @escaping () -> Void) {
-        Logger.shared.log("App \(self.episodeId) PushRegistry", "pushRegistry didReceiveIncomingPushWith \(payload.dictionaryPayload)")
-        
-        self.pushRegistryImpl(registry, didReceiveIncomingPushWith: payload, for: type, completion: completion)
-    }
-    
-    public func pushRegistry(_ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload, for type: PKPushType) {
-        Logger.shared.log("App \(self.episodeId) PushRegistry", "pushRegistry didReceiveIncomingPushWith \(payload.dictionaryPayload)")
-        
-        self.pushRegistryImpl(registry, didReceiveIncomingPushWith: payload, for: type, completion: {})
-    }
-    
-    private func pushRegistryImpl(_ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload, for type: PKPushType, completion: @escaping () -> Void) {
-        Logger.shared.log("App \(self.episodeId) PushRegistry", "pushRegistry processing push notification")
-        
-        let decryptedPayloadAndAccountId: ([AnyHashable: Any], AccountRecordId)?
-        
-        if let accountIdString = payload.dictionaryPayload["accountId"] as? String, let accountId = Int64(accountIdString) {
-            decryptedPayloadAndAccountId = (payload.dictionaryPayload, AccountRecordId(rawValue: accountId))
-        } else {
-            guard var encryptedPayload = payload.dictionaryPayload["p"] as? String else {
-                Logger.shared.log("App \(self.episodeId) PushRegistry", "encryptedPayload is nil")
-                completion()
-                return
-            }
-            encryptedPayload = encryptedPayload.replacingOccurrences(of: "-", with: "+")
-            encryptedPayload = encryptedPayload.replacingOccurrences(of: "_", with: "/")
-            while encryptedPayload.count % 4 != 0 {
-                encryptedPayload.append("=")
-            }
-            guard let payloadData = Data(base64Encoded: encryptedPayload) else {
-                Logger.shared.log("App \(self.episodeId) PushRegistry", "Couldn't decode encryptedPayload")
-                completion()
-                return
-            }
-            guard let keyId = notificationPayloadKeyId(data: payloadData) else {
-                Logger.shared.log("App \(self.episodeId) PushRegistry", "Couldn't parse payload key id")
-                completion()
-                return
-            }
-            guard let accountManagerState = self.accountManagerState else {
-                Logger.shared.log("App \(self.episodeId) PushRegistry", "accountManagerState is nil")
-                completion()
-                return
-            }
-
-            var maybeAccountId: AccountRecordId?
-            var maybeNotificationKey: MasterNotificationKey?
-
-            for key in accountManagerState.notificationKeys {
-                if key.id == keyId {
-                    maybeAccountId = key.accountId
-                    maybeNotificationKey = MasterNotificationKey(id: key.id, data: key.key)
-                    break
-                }
-            }
-
-            guard let accountId = maybeAccountId, let notificationKey = maybeNotificationKey else {
-                Logger.shared.log("App \(self.episodeId) PushRegistry", "accountId or notificationKey is nil")
-                completion()
-                return
-            }
-            guard let decryptedPayload = decryptedNotificationPayload(key: notificationKey, data: payloadData) else {
-                Logger.shared.log("App \(self.episodeId) PushRegistry", "Couldn't decrypt payload")
-                completion()
-                return
-            }
-            guard let payloadJson = try? JSONSerialization.jsonObject(with: decryptedPayload, options: []) as? [AnyHashable: Any] else {
-                Logger.shared.log("App \(self.episodeId) PushRegistry", "Couldn't decode payload json")
-                completion()
-                return
-            }
-            
-            decryptedPayloadAndAccountId = (payloadJson, accountId)
-        }
-        
-        guard let (payloadJson, accountId) = decryptedPayloadAndAccountId else {
-            Logger.shared.log("App \(self.episodeId) PushRegistry", "decryptedPayloadAndAccountId is nil")
-            completion()
-            return
-        }
-        
-        let phoneNumber = payloadJson["phoneNumber"] as? String
-        
-        if let fromIdString = payloadJson["from_id"] as? String, let fromId = Int64(fromIdString), let groupCallIdString = payloadJson["group_call_id"] as? String, let groupCallId = Int64(groupCallIdString), let messageIdString = payloadJson["msg_id"] as? String, let messageId = Int32(messageIdString), let fromTitle = payloadJson["from_title"] as? String {
-            guard let callKitIntegration = CallKitIntegration.shared else {
-                Logger.shared.log("App \(self.episodeId) PushRegistry", "CallKitIntegration is not available")
-                completion()
-                return
-            }
-            
-            var isVideo = false
-            if let isVideoString = payloadJson["video"] as? String, let isVideoValue = Int32(isVideoString) {
-                isVideo = isVideoValue != 0
-            } else if let isVideoString = payloadJson["video"] as? String, let isVideoValue = Bool(isVideoString) {
-                isVideo = isVideoValue
-            }
-
-            let fromPeerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(fromId))
-            let messageId = MessageId(peerId: fromPeerId, namespace: Namespaces.Message.Cloud, id: messageId)
-            
-            let internalId = CallSessionManager.getStableIncomingUUID(peerId: fromPeerId.id._internalGetInt64Value(), messageId: messageId.id)
-            
-            var strings: PresentationStrings = defaultPresentationStrings
-            let _ = (self.sharedContextPromise.get()
-            |> take(1)
-            |> deliverOnMainQueue).start(next: { sharedApplicationContext in
-                strings = sharedApplicationContext.sharedContext.currentPresentationData.with { $0.strings }
-            })
-
-            let displayTitle: String
-            if let memberCountString = payloadJson["member_count"] as? String, let memberCount = Int(memberCountString) {
-                displayTitle = strings.Call_IncomingGroupCallTitle_Multiple(Int32(memberCount)).replacingOccurrences(of: "{}", with: fromTitle)
-            } else {
-                displayTitle = strings.Call_IncomingGroupCallTitle_Single(fromTitle).string
-            }
-            
-            callKitIntegration.reportIncomingCall(
-                uuid: internalId,
-                stableId: groupCallId,
-                handle: "\(fromPeerId.id._internalGetInt64Value())",
-                phoneNumber: phoneNumber.flatMap(formatPhoneNumber),
-                isVideo: isVideo,
-                displayTitle: displayTitle,
-                completion: { error in
-                    if let error = error {
-                        if error.domain == "com.apple.CallKit.error.incomingcall" && (error.code == -3 || error.code == 3) {
-                            Logger.shared.log("PresentationCall", "reportIncomingCall device in DND mode")
-                        } else {
-                            Logger.shared.log("PresentationCall", "reportIncomingCall error \(error)")
-                            /*Queue.mainQueue().async {
-                             if let strongSelf = self {
-                             strongSelf.callSessionManager.drop(internalId: strongSelf.internalId, reason: .hangUp, debugLog: .single(nil))
-                             }
-                             }*/
-                        }
-                    }
-                }
-            )
-            
-            let _ = (self.sharedContextPromise.get()
-            |> take(1)
-            |> deliverOnMainQueue).start(next: { sharedApplicationContext in
-                let _ = (sharedApplicationContext.sharedContext.activeAccountContexts
-                |> take(1)
-                |> deliverOnMainQueue).start(next: { activeAccounts in
-                    var processed = false
-                    for (_, context, _) in activeAccounts.accounts {
-                        if context.account.id == accountId {
-                            context.account.callSessionManager.addConferenceInvitationMessages(ids: [(messageId, IncomingConferenceTermporaryExternalInfo(callId: groupCallId, isVideo: isVideo))])
-                            
-                            let disposable = MetaDisposable()
-                            self.watchedCallsDisposables.add(disposable)
-                            
-                            if let callManager = context.sharedContext.callManager {
-                                let signal = combineLatest(queue: .mainQueue(), context.account.callSessionManager.ringingStates()
-                                    |> map { ringingStates -> Bool in
-                                        for state in ringingStates {
-                                            if state.id == internalId {
-                                                return true
-                                            }
-                                        }
-                                        return false
-                                    },
-                                    callManager.currentGroupCallSignal
-                                    |> map { currentGroupCall -> Bool in
-                                        if case let .group(groupCall) = currentGroupCall {
-                                            if groupCall.internalId == internalId {
-                                                return true
-                                            }
-                                        }
-                                        return false
-                                    }
-                                )
-                                |> mapToSignal { exists0, exists1 -> Signal<Void, NoError> in
-                                    if !(exists0 || exists1) {
-                                        return .single(Void())
-                                        |> delay(1.0, queue: .mainQueue())
-                                    }
-                                    return .never()
-                                }
-                                
-                                disposable.set((signal
-                                |> take(1)
-                                |> deliverOnMainQueue).startStrict(next: { _ in
-                                    callKitIntegration.dropCall(uuid: internalId)
-                                }))
-                            }
-                            
-                            processed = true
-                            
-                            break
-                        }
-                    }
-                    
-                    if !processed {
-                        callKitIntegration.dropCall(uuid: internalId)
-                    }
-                })
-                
-                sharedApplicationContext.wakeupManager.allowBackgroundTimeExtension(timeout: 2.0)
-                
-                if case PKPushType.voIP = type {
-                    Logger.shared.log("App \(self.episodeId) PushRegistry", "pushRegistry payload: \(payload.dictionaryPayload)")
-                    sharedApplicationContext.notificationManager.addNotification(payload.dictionaryPayload)
-                }
-            })
-        } else {
-            guard var updateString = payloadJson["updates"] as? String else {
-                Logger.shared.log("App \(self.episodeId) PushRegistry", "updates is nil")
-                self.reportFailedIncomingCallKitCall()
-                completion()
-                return
-            }
-            
-            updateString = updateString.replacingOccurrences(of: "-", with: "+")
-            updateString = updateString.replacingOccurrences(of: "_", with: "/")
-            while updateString.count % 4 != 0 {
-                updateString.append("=")
-            }
-            guard let updateData = Data(base64Encoded: updateString) else {
-                Logger.shared.log("App \(self.episodeId) PushRegistry", "Couldn't decode updateData")
-                self.reportFailedIncomingCallKitCall()
-                completion()
-                return
-            }
-            guard let callUpdate = AccountStateManager.extractIncomingCallUpdate(data: updateData) else {
-                Logger.shared.log("App \(self.episodeId) PushRegistry", "Couldn't extract call update")
-                self.reportFailedIncomingCallKitCall()
-                completion()
-                return
-            }
-            guard let callKitIntegration = CallKitIntegration.shared else {
-                Logger.shared.log("App \(self.episodeId) PushRegistry", "CallKitIntegration is not available")
-                completion()
-                return
-            }
-            
-            callKitIntegration.reportIncomingCall(
-                uuid: CallSessionManager.getStableIncomingUUID(stableId: callUpdate.callId),
-                stableId: callUpdate.callId,
-                handle: "\(callUpdate.peer.id.id._internalGetInt64Value())",
-                phoneNumber: phoneNumber.flatMap(formatPhoneNumber),
-                isVideo: callUpdate.isVideo,
-                displayTitle: callUpdate.peer.debugDisplayTitle,
-                completion: { error in
-                    if let error = error {
-                        if error.domain == "com.apple.CallKit.error.incomingcall" && (error.code == -3 || error.code == 3) {
-                            Logger.shared.log("PresentationCall", "reportIncomingCall device in DND mode")
-                        } else {
-                            Logger.shared.log("PresentationCall", "reportIncomingCall error \(error)")
-                            /*Queue.mainQueue().async {
-                             if let strongSelf = self {
-                             strongSelf.callSessionManager.drop(internalId: strongSelf.internalId, reason: .hangUp, debugLog: .single(nil))
-                             }
-                             }*/
-                        }
-                    }
-                }
-            )
-            
-            let _ = (self.sharedContextPromise.get()
-            |> take(1)
-            |> deliverOnMainQueue).start(next: { sharedApplicationContext in
-                let _ = (sharedApplicationContext.sharedContext.activeAccountContexts
-                |> take(1)
-                |> deliverOnMainQueue).start(next: { activeAccounts in
-                    var processed = false
-                    for (_, context, _) in activeAccounts.accounts {
-                        if context.account.id == accountId {
-                            context.account.stateManager.processIncomingCallUpdate(data: updateData, completion: { _ in
-                            })
-                            
-                            let disposable = MetaDisposable()
-                            self.watchedCallsDisposables.add(disposable)
-                            
-                            disposable.set((context.account.callSessionManager.callState(internalId: CallSessionManager.getStableIncomingUUID(stableId: callUpdate.callId))
-                            |> deliverOnMainQueue).start(next: { state in
-                                switch state.state {
-                                case .terminated:
-                                    callKitIntegration.dropCall(uuid: CallSessionManager.getStableIncomingUUID(stableId: callUpdate.callId))
-                                default:
-                                    break
-                                }
-                            }))
-                            
-                            processed = true
-                            
-                            break
-                        }
-                    }
-                    
-                    if !processed {
-                        callKitIntegration.dropCall(uuid: CallSessionManager.getStableIncomingUUID(stableId: callUpdate.callId))
-                    }
-                })
-                
-                sharedApplicationContext.wakeupManager.allowBackgroundTimeExtension(timeout: 2.0)
-                
-                if case PKPushType.voIP = type {
-                    Logger.shared.log("App \(self.episodeId) PushRegistry", "pushRegistry payload: \(payload.dictionaryPayload)")
-                    sharedApplicationContext.notificationManager.addNotification(payload.dictionaryPayload)
-                }
-            })
-        }
-        
-        Logger.shared.log("App \(self.episodeId) PushRegistry", "Invoking completion handler")
-        
-        completion()
-    }
-    
-    public func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
-        Logger.shared.log("App \(self.episodeId)", "invalidated token for \(type)")
-    }
-    
-    private func reportFailedIncomingCallKitCall() {
-        if #available(iOS 14.4, *) {
-            guard let callKitIntegration = CallKitIntegration.shared else {
-                return
-            }
-            let uuid = CallSessionInternalId()
-            callKitIntegration.reportIncomingCall(
-                uuid: uuid,
-                stableId: Int64.random(in: Int64.min ... Int64.max),
-                handle: "Unknown",
-                phoneNumber: nil,
-                isVideo: false,
-                displayTitle: "Unknown",
-                completion: { error in
-                    if let error = error {
-                        if error.domain == "com.apple.CallKit.error.incomingcall" && (error.code == -3 || error.code == 3) {
-                            Logger.shared.log("PresentationCall", "reportFailedIncomingCallKitCall device in DND mode")
-                        } else {
-                            Logger.shared.log("PresentationCall", "reportFailedIncomingCallKitCall error \(error)")
-                        }
-                    }
-                }
-            )
-            Queue.mainQueue().after(1.0, {
-                callKitIntegration.dropCall(uuid: uuid)
-            })
-        }
-    }
-    
     private func authorizedContext() -> Signal<AuthorizedApplicationContext, NoError> {
         return self.context.get()
         |> mapToSignal { context -> Signal<AuthorizedApplicationContext, NoError> in
@@ -2721,11 +2259,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             return
         }
         self.openUrl(url: url)
-    }
-
-    private func presentWalletUnavailable(in context: AuthorizedApplicationContext) {
-        let presentationData = context.context.sharedContext.currentPresentationData.with { $0 }
-        context.context.sharedContext.presentGlobalController(UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: presentationData.strings.Wallet_Unavailable, timeout: nil, customUndoText: nil), action: { _ in return false }), nil)
     }
 
     #if DEBUG
@@ -2839,21 +2372,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             if let authContext = authContext, let confirmationCode = parseConfirmationCodeUrl(sharedContext: sharedContext, url: url) {
                 authContext.rootController.applyConfirmationCode(confirmationCode)
             } else if let context = context {
-                if (WalletContext.isTonConnectUrl(url.absoluteString) || url.scheme?.lowercased() == "ton"), !WalletConfiguration.with(appConfiguration: context.context.currentAppConfiguration.with { $0 }).isAvailable {
-                    self.presentWalletUnavailable(in: context)
-                } else if WalletContext.isTonConnectUrl(url.absoluteString) {
-                    openWalletTonConnect(context: context.context) { $0.processTonConnectUrl(url.absoluteString) }
-                } else if url.scheme?.lowercased() == "ton" {
-                    if isTonTransferUrl(url), let walletContext = context.context.walletContext {
-                        context.rootController.pushViewController(WalletSendScreen(
-                            context: context.context,
-                            walletContext: walletContext,
-                            address: url.absoluteString
-                        ))
-                    }
-                } else {
-                    context.openUrl(url, external: true)
-                }
+                context.openUrl(url, external: true)
             } else if let authContext = authContext {
                 if let proxyData = parseProxyUrl(sharedContext: sharedContext, url: url) {
                     authContext.rootController.view.endEditing(true)
@@ -2884,104 +2403,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     
     @discardableResult func handleUserActivity(_ userActivity: NSUserActivity) -> Bool {
         if #available(iOS 10.0, *) {
-            var startCallContacts: [INPerson]?
-            var isVideo = false
-            if let startCallIntent = userActivity.interaction?.intent as? INStartCallIntent {
-                startCallContacts = startCallIntent.contacts
-                isVideo = startCallIntent.callCapability == .videoCall
-            }
-            
-            if let startCallContacts = startCallContacts {
-                let startCall: (PeerId) -> Void = { peerId in
-                    self.startCallWhenReady(accountId: nil, peerId: peerId, isVideo: isVideo)
-                }
-                
-                func cleanPhoneNumber(_ text: String) -> String {
-                    var result = ""
-                    for c in text {
-                        if c == "+" {
-                            if result.isEmpty {
-                                result += String(c)
-                            }
-                        } else if c >= "0" && c <= "9" {
-                            result += String(c)
-                        }
-                    }
-                    return result
-                }
-                
-                func matchPhoneNumbers(_ lhs: String, _ rhs: String) -> Bool {
-                    if lhs.count < 10 && lhs.count == rhs.count {
-                        return lhs == rhs
-                    } else if lhs.count >= 10 && rhs.count >= 10 && lhs.suffix(10) == rhs.suffix(10) {
-                        return true
-                    } else {
-                        return false
-                    }
-                }
-                
-                if let contact = startCallContacts.first {
-                    let contactByIdentifier: Signal<EnginePeer?, NoError>
-                    if let context = self.contextValue?.context, let contactIdentifier = contact.contactIdentifier {
-                        contactByIdentifier = context.engine.contacts.findPeerByLocalContactIdentifier(identifier: contactIdentifier)
-                    } else {
-                        contactByIdentifier = .single(nil)
-                    }
-                    
-                    let _ = (contactByIdentifier |> deliverOnMainQueue).start(next: { peerByContact in
-                        var processed = false
-                        if let peerByContact = peerByContact {
-                            startCall(peerByContact.id)
-                            processed = true
-                        } else if let handle = contact.customIdentifier, handle.hasPrefix("tg") {
-                            let string = handle.suffix(from: handle.index(handle.startIndex, offsetBy: 2))
-                            if let value = Int64(string) {
-                                startCall(PeerId(value))
-                                processed = true
-                            }
-                        }
-                        if !processed, let handle = contact.personHandle, let value = handle.value {
-                            switch handle.type {
-                                case .unknown:
-                                    if let value = Int64(value) {
-                                        startCall(PeerId(value))
-                                        processed = true
-                                    }
-                                case .phoneNumber:
-                                    let phoneNumber = cleanPhoneNumber(value)
-                                    if !phoneNumber.isEmpty {
-                                        guard let context = self.contextValue?.context else {
-                                            return
-                                        }
-                                        let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Contacts.List(includePresences: false))
-                                        |> map { contactList -> PeerId? in
-                                            var result: PeerId?
-                                            for peer in contactList.peers {
-                                                if case let .user(peer) = peer, let peerPhoneNumber = peer.phone {
-                                                    if matchPhoneNumbers(phoneNumber, peerPhoneNumber) {
-                                                        result = peer.id
-                                                        break
-                                                    }
-                                                }
-                                            }
-                                            return result
-                                        }
-                                        |> deliverOnMainQueue).start(next: { peerId in
-                                            if let peerId = peerId {
-                                                startCall(peerId)
-                                            }
-                                        })
-                                        processed = true
-                                    }
-                                default:
-                                    break
-                            }
-                        }
-                    })
-                    
-                    return true
-                }
-            } else if let sendMessageIntent = userActivity.interaction?.intent as? INSendMessageIntent {
+            if let sendMessageIntent = userActivity.interaction?.intent as? INSendMessageIntent {
                 if let contact = sendMessageIntent.recipients?.first, let handle = contact.customIdentifier, handle.hasPrefix("tg") {
                     let string = handle.suffix(from: handle.index(handle.startIndex, offsetBy: 2))
                     if let value = Int64(string) {
@@ -3097,45 +2519,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         })
     }
     
-    private func startCallWhenReady(accountId: AccountRecordId?, peerId: PeerId, isVideo: Bool) {
-        let signal = self.sharedContextPromise.get()
-        |> take(1)
-        |> mapToSignal { sharedApplicationContext -> Signal<AuthorizedApplicationContext, NoError> in
-            if let accountId = accountId {
-                sharedApplicationContext.sharedContext.switchToAccount(id: accountId)
-                return self.authorizedContext()
-                |> filter { context in
-                    context.context.account.id == accountId
-                }
-                |> take(1)
-            } else {
-                return self.authorizedContext()
-                |> take(1)
-            }
-        }
-        self.openChatWhenReadyChatReadHold?.dispose()
-        self.openChatWhenReadyChatReadHold = nil
-        self.openChatWhenReadyDisposable.set((signal
-        |> deliverOnMainQueue).start(next: { context in
-            context.startCall(peerId: peerId, isVideo: isVideo)
-        }))
-    }
-    
     /// `chatReadHold` ends once the chats it holds have left the screen, once the open lands on one of them or opens
     /// nothing, or once this open is superseded by another.
     private func openChatWhenReady(accountId: AccountRecordId?, peerId: PeerId, threadId: Int64?, messageId: MessageId? = nil, activateInput: Bool = false, storyId: StoryId?, openAppIfAny: Bool = false, alwaysKeepMessageId: Bool = false, chatReadHold: NotificationOpenChatReadHold? = nil) {
-        if let messageId, messageId.namespace == Namespaces.Message.Cloud,
-           peerId == PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(777000)) {
-            // This route opens after a download and does not report: the chats on screen leaving it, the timeout or the next
-            // open ends the hold.
-            self.openChatWhenReadyChatReadHold?.dispose()
-            self.openChatWhenReadyChatReadHold = chatReadHold
-            if self.walletTonConnectNotifications.enqueue(accountId: accountId, messageId: messageId, alwaysKeepMessageId: alwaysKeepMessageId) {
-                self.openNextWalletTonConnectNotification()
-            }
-            return
-        }
-
         let signal = self.sharedContextPromise.get()
         |> take(1)
         |> deliverOnMainQueue
@@ -3168,43 +2554,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }))
     }
     
-    private var walletTonConnectNotifications = WalletTonConnectNotificationQueue<AccountRecordId, MessageId>()
-    private let walletTonConnectNotificationDisposable = MetaDisposable()
-
-    private func openNextWalletTonConnectNotification() {
-        guard let route = self.walletTonConnectNotifications.next() else { return }
-        let signal = self.sharedContextPromise.get()
-        |> take(1)
-        |> deliverOnMainQueue
-        |> mapToSignal { sharedContext -> Signal<AuthorizedApplicationContext, NoError> in
-            if let id = route.accountId {
-                sharedContext.sharedContext.switchToAccount(id: id)
-                return self.authorizedContext() |> filter { $0.context.account.id == id } |> take(1)
-            }
-            return self.authorizedContext() |> take(1)
-        }
-        |> mapToSignal { context -> Signal<(AuthorizedApplicationContext, EngineMessage?), NoError> in
-            context.context.engine.messages.downloadMessage(messageId: route.messageId)
-            |> map { (context, $0) }
-        }
-        |> deliverOnMainQueue
-        self.walletTonConnectNotificationDisposable.set(signal.start(next: { [weak self] context, message in
-            guard let self else { return }
-            let isWalletAvailable = WalletConfiguration.with(appConfiguration: context.context.currentAppConfiguration.with { $0 }).isAvailable
-            if isWalletAvailable, let message, let request = walletTonConnectRequestRoute(message: message, accountPeerId: context.context.account.peerId) {
-                openWalletTonConnect(context: context.context) { $0.openTonConnectRequest(sessionId: request.sessionId, messageId: request.messageId) }
-            } else {
-                context.openChatWithPeerId(peerId: route.messageId.peerId, threadId: nil, messageId: route.messageId,
-                    activateInput: false, storyId: nil, openAppIfAny: false, alwaysKeepMessageId: route.alwaysKeepMessageId)
-                if !isWalletAvailable {
-                    self.presentWalletUnavailable(in: context)
-                }
-            }
-            self.walletTonConnectNotifications.complete()
-            Queue.mainQueue().async { [weak self] in self?.openNextWalletTonConnectNotification() }
-        }))
-    }
-
     private var openUrlInProgress: URL?
     private func openUrlWhenReady(accountId: AccountRecordId? = nil, url: URL, external: Bool = false) {
         self.openUrlInProgress = url
@@ -3227,22 +2576,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }
         self.openUrlWhenReadyDisposable.set((signal
         |> deliverOnMainQueue).start(next: { [weak self] context in
-            if (WalletContext.isTonConnectUrl(url.absoluteString) || url.scheme?.lowercased() == "ton"), !WalletConfiguration.with(appConfiguration: context.context.currentAppConfiguration.with { $0 }).isAvailable {
-                self?.presentWalletUnavailable(in: context)
-            } else if WalletContext.isTonConnectUrl(url.absoluteString) {
-                openWalletTonConnect(context: context.context) { $0.processTonConnectUrl(url.absoluteString) }
-            } else if url.scheme?.lowercased() == "ton" {
-                if isTonTransferUrl(url), let walletContext = context.context.walletContext {
-                    context.rootController.pushViewController(WalletSendScreen(
-                        context: context.context,
-                        walletContext: walletContext,
-                        address: url.absoluteString
-                    ))
-                }
-            } else {
-                context.openUrl(url, external: external)
-            }
-            
+            context.openUrl(url, external: external)
+
             Queue.mainQueue().after(1.0, {
                 self?.openUrlInProgress = nil
             })
@@ -3261,18 +2596,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
-        if response.notification.request.content.userInfo[CallUnlockVideoNotificationState.userInfoKey] != nil {
-            if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-                let _ = (self.sharedContextPromise.get()
-                |> take(1)
-                |> deliverOnMainQueue).start(next: { sharedApplicationContext in
-                    sharedApplicationContext.sharedContext.navigateToCurrentCall()
-                })
-            }
+        if response.notification.request.content.userInfo["callUnlockVideo"] != nil {
             completionHandler()
             return
         }
-        
+
         // Taken before anything asynchronous (UIKit calls this on the main thread): the chats left open must not read until
         // the notification's chat has replaced them.
         var chatReadHold: NotificationOpenChatReadHold?
@@ -3388,11 +2716,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             return settings.displayNameOnLockscreen
         }
         |> deliverOnMainQueue).start(next: { displayNames in
-            self.registerForNotifications(replyString: presentationData.strings.Notification_Reply, messagePlaceholderString: presentationData.strings.Conversation_InputTextPlaceholder, hiddenContentString: presentationData.strings.Watch_MessageView_Title, hiddenReactionContentString: presentationData.strings.Notification_LockScreenReactionPlaceholder, hiddenStoryContentString: presentationData.strings.Notification_LockScreenStoryPlaceholder, hiddenStoryReactionContentString: presentationData.strings.PUSH_REACT_STORY_HIDDEN, callUnlockVideoString: UIDevice.current.userInterfaceIdiom == .pad ? presentationData.strings.Call_UnlockToSeeVideoNotificationPad : presentationData.strings.Call_UnlockToSeeVideoNotification, includeNames: displayNames, authorize: authorize, completion: completion)
+            self.registerForNotifications(replyString: presentationData.strings.Notification_Reply, messagePlaceholderString: presentationData.strings.Conversation_InputTextPlaceholder, hiddenContentString: presentationData.strings.Watch_MessageView_Title, hiddenReactionContentString: presentationData.strings.Notification_LockScreenReactionPlaceholder, hiddenStoryContentString: presentationData.strings.Notification_LockScreenStoryPlaceholder, hiddenStoryReactionContentString: presentationData.strings.PUSH_REACT_STORY_HIDDEN, includeNames: displayNames, authorize: authorize, completion: completion)
         })
     }
 
-    private func registerForNotifications(replyString: String, messagePlaceholderString: String, hiddenContentString: String, hiddenReactionContentString: String, hiddenStoryContentString: String, hiddenStoryReactionContentString: String, callUnlockVideoString: String, includeNames: Bool, authorize: Bool = true, completion: @escaping (Bool) -> Void = { _ in }) {
+    private func registerForNotifications(replyString: String, messagePlaceholderString: String, hiddenContentString: String, hiddenReactionContentString: String, hiddenStoryContentString: String, hiddenStoryReactionContentString: String, includeNames: Bool, authorize: Bool = true, completion: @escaping (Bool) -> Void = { _ in }) {
         let notificationCenter = UNUserNotificationCenter.current()
         Logger.shared.log("App \(self.episodeId)", "register for notifications: get settings (authorize: \(authorize))")
         notificationCenter.getNotificationSettings(completionHandler: { settings in
@@ -3439,10 +2767,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                                 reactionMessageCategory = UNNotificationCategory(identifier: "t", actions: [], intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: hiddenReactionContentString, options: options)
                                 storyCategory = UNNotificationCategory(identifier: "st", actions: [], intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: hiddenStoryContentString, options: options)
                                 storyReactionCategory = UNNotificationCategory(identifier: "str", actions: [], intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: hiddenStoryReactionContentString, options: options)
-                                // The unlock-video notification is read on the lock screen: its own text stands in while previews
-                                // are hidden.
-                                let callUnlockVideoCategory = UNNotificationCategory(identifier: CallUnlockVideoNotificationState.categoryIdentifier, actions: [], intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: callUnlockVideoString, options: [])
-                                
                                 UNUserNotificationCenter.current().setNotificationCategories([
                                     unknownMessageCategory,
                                     repliableMessageCategory,
@@ -3452,8 +2776,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                                     groupRepliableMessageCategory,
                                     groupRepliableMediaMessageCategory,
                                     storyCategory,
-                                    storyReactionCategory,
-                                    callUnlockVideoCategory
+                                    storyReactionCategory
                                 ])
                                 
                                 Logger.shared.log("App \(self.episodeId)", "register for notifications: invoke registerForRemoteNotifications")
@@ -3469,7 +2792,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     
     @available(iOS 10.0, *)
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        if notification.request.content.userInfo[CallUnlockVideoNotificationState.userInfoKey] != nil {
+        if notification.request.content.userInfo["callUnlockVideo"] != nil {
             completionHandler([])
             return
         }
